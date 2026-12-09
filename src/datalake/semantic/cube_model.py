@@ -16,12 +16,19 @@ dbt stays the one home for definitions. A model becomes a cube when its YAML has
           hierarchies:
             - {name: geography, levels: [dim_customer.region, country, customer_id]}
           label: customer_name   # optional: the column that names one row
+          refresh_every: 1 hour  # optional: how long Cube may reuse a result
 
 Every column becomes a dimension. A hierarchy is a drill path; a level may name a
 column of a joined cube as `<cube>.<column>`. Hierarchies and the label go in the
-cube's `meta`, which is where the explorer reads them. Who may see each cube and member comes from
-access.yml, the same source as Trino's rules, so Cube's metadata leaves out what Trino
-would refuse. Trino still enforces it: Cube queries as the caller's role.
+cube's `meta`, which is where the explorer reads them.
+
+A cube whose data changes only when the pipeline builds it may set `refresh_every`. Cube
+then reuses a result for that long, and its refresh key carries the dbt build's time, so
+a new build replaces the cached results as soon as the model is regenerated.
+
+Who may see each cube and member comes from access.yml, the same source as Trino's
+rules, so Cube's metadata leaves out what Trino would refuse. Trino still enforces it:
+Cube queries as the caller's role.
 """
 
 # The manifest is untyped JSON.
@@ -43,6 +50,8 @@ from datalake.transform.dbt_manifest import parse_manifest
 MEASURE_TYPES = {"count", "count_distinct", "sum", "avg", "min", "max"}
 RELATIONSHIPS = {"many_to_one", "one_to_many", "one_to_one"}
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
+_EVERY = re.compile(r"[1-9][0-9]* (second|minute|hour|day)s?")
+_BUILT = re.compile(r"[0-9A-Za-z:.+-]*")
 
 
 class CubeModelError(DatalakeError):
@@ -77,6 +86,9 @@ def build_cube_model(manifest: Mapping[str, Any], rules: AccessRules) -> dict[st
     """The `cubes:` document for Cube, as a plain dict ready to dump as YAML."""
     datasets = {dataset.urn: dataset for dataset in parse_manifest(manifest).datasets}
     nodes = manifest.get("nodes") or {}
+    built = str((manifest.get("metadata") or {}).get("generated_at") or "")
+    if not _BUILT.fullmatch(built):
+        raise CubeModelError(f"manifest generated_at {built!r} is not a timestamp")
     specs: dict[str, tuple[Mapping[str, Any], Mapping[str, Any], Dataset]] = {}
     for unique_id in sorted(nodes):
         node = nodes[unique_id]
@@ -91,7 +103,7 @@ def build_cube_model(manifest: Mapping[str, Any], rules: AccessRules) -> dict[st
     cubes = [
         cube
         for name in sorted(specs)
-        if (cube := _cube(name, *specs[name], specs=specs, rules=rules)) is not None
+        if (cube := _cube(name, *specs[name], specs=specs, rules=rules, built=built)) is not None
     ]
     return {"cubes": cubes}
 
@@ -104,6 +116,7 @@ def _cube(
     *,
     specs: Mapping[str, tuple[Mapping[str, Any], Mapping[str, Any], Dataset]],
     rules: AccessRules,
+    built: str = "",
 ) -> dict[str, Any] | None:
     where = f"{name}: meta.cube"
     columns = {column.name: column for column in dataset.columns}
@@ -222,6 +235,11 @@ def _cube(
     }
     if dataset.description:
         cube["description"] = dataset.description
+    every = spec.get("refresh_every")
+    if every is not None:
+        if not _EVERY.fullmatch(str(every)):
+            raise CubeModelError(f"{where}.refresh_every: {every!r} is not like '1 hour'")
+        cube["refresh_key"] = {"every": str(every), "sql": f"SELECT '{built}'"}
     if joins:
         cube["joins"] = joins
     cube["dimensions"] = dimensions

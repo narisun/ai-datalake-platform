@@ -1,44 +1,187 @@
 {% extends "base.html" %}
-{% block title %}KPI monitor{% endblock %}
-{% block main_class %}wide{% endblock %}
-{% block body %}
-<h1>KPI monitor</h1>
-<p class="muted">Latest complete period of each KPI, judged against its baseline and tolerance. A cell shows its most severe status, its exceptions and how many KPIs were assessed out of those reporting the segment. <a href="/kpi/catalog">All 91 KPIs</a></p>
-<div class="tiles">
-  <div class="tile"><b>{{ overall["Alert"] }}</b><span class="status alert">Alert</span></div>
-  <div class="tile"><b>{{ overall["Watch"] }}</b><span class="status watch">Watch</span></div>
-  <div class="tile"><b>{{ overall["On track"] }}</b><span class="status ok">On track</span></div>
-  <div class="tile"><b>{{ overall["Other"] }}</b><span class="status none">Not assessed</span></div>
+{% block title %}{{ pillar or "Organization" }} performance{% endblock %}
+{% block crumbs %}<a href="/kpi">Organization performance</a>{% if pillar %}<span class="separator">/</span><strong>{{ pillar }}</strong>{% endif %}{% endblock %}
+{% block center %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">KPI monitor</div>
+    <h1>{% if pillar %}{{ pillar }}{% else %}Organization overview{% endif %}</h1>
+    <p>The latest complete period of each KPI, judged against its baseline and tolerance. Select a pillar, a heatmap cell or an exception to drill down on the right.</p>
+  </div>
 </div>
-<p class="muted" style="font-size:13px">Overall (all members), latest period of each component.</p>
-<div class="bar"><span class="label">Dimension</span>{% for d in dimensions %}<a class="chip{% if d == dimension %} on{% endif %}" href="/kpi?dim={{ d | urlencode }}">{{ d }}</a>{% endfor %}</div>
-<table class="heat">
-  <thead><tr><th>Pillar</th>{% for s in segments %}<th style="text-align:center">{{ s }}</th>{% endfor %}</tr></thead>
-  <tbody>
-  {% for line in grid %}
-    <tr><th>{{ line[0].pillar if line else "" }}</th>
-    {% for c in line %}<td class="cell {{ c.css }}">{% if c.eligible %}<a href="{{ c.url }}">{{ c.status }}<small>{{ c.exceptions }} exception{{ "" if c.exceptions == 1 else "s" }} · {{ c.assessed }}/{{ c.eligible }} assessed</small></a>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
-    </tr>
+<div class="context-bar">
+  <span>{{ kpi_total }} KPIs · {{ kpi_live }} calculated from Salesforce · 8 shared dimensions · overall {{ overall["Alert"] }} Alert, {{ overall["Watch"] }} Watch, {{ overall["On track"] }} On track</span>
+  <a href="/kpi/catalog" class="clear">KPI catalog ↗</a>
+</div>
+
+<section class="pillars" aria-label="Performance by pillar">
+  {% for card in cards %}
+  <a class="pillar-card{% if card.pillar == pillar %} selected{% endif %}" href="{{ url(dimension, '' if card.pillar == pillar else card.pillar, '', '', st) }}">
+    <div class="pillar-top"><span class="pillar-name">{{ card.pillar }}</span><span class="badge {{ card.css }}">{{ card.status }}</span></div>
+    {% if card.headline %}
+    <div class="lead-value">{{ fmt(card.headline.value, card.headline.unit) }}</div>
+    <div class="lead-label">{{ card.headline.component_name }} · {{ period(card.headline.period_start, card.headline.grain) }}</div>
+    {% else %}
+    <div class="lead-value">—</div><div class="lead-label">{{ card.blurb }}</div>
+    {% endif %}
+    <div class="pillar-bottom"><span>{{ card.exceptions }} exception{{ "" if card.exceptions == 1 else "s" }}<br>{{ card.assessed }}/{{ card.eligible }} assessed</span>{{ card.spark | safe }}</div>
+  </a>
   {% endfor %}
-  </tbody>
-</table>
-<h2>Exceptions{% if dimension != "All" %} by {{ dimension | lower }}{% endif %}</h2>
-<table>
-  <thead><tr><th>Status</th><th>KPI</th><th>Segment</th><th>Period</th><th class="num">Value</th><th class="num">Baseline</th><th>Signal</th></tr></thead>
-  <tbody>
-  {% for r in exceptions %}
-    <tr>
-      <td><span class="status {{ css(r.status) }}">{{ r.notification or r.status }}</span></td>
-      <td><a href="{{ link(r.component_id, r.dimension, r.segment) }}">{{ r.kpi_id }} {{ r.component_name }}</a></td>
-      <td>{{ r.segment }}</td>
-      <td>{{ period(r.period_start, r.grain) }}</td>
-      <td class="num">{{ fmt(r.value, r.unit) }}</td>
-      <td class="num">{{ fmt(r.baseline, r.unit) }}</td>
-      <td class="muted">{{ r.signal }}</td>
-    </tr>
+</section>
+
+<form class="filters" method="get" action="/kpi">
+  <label>View by
+    <select name="dim" onchange="this.form.requestSubmit()">
+      {% for d in dimensions %}<option value="{{ d }}"{% if d == dimension %} selected{% endif %}>{{ "Overall" if d == "All" else d }}</option>{% endfor %}
+    </select>
+  </label>
+  {% if pillar %}<input type="hidden" name="pillar" value="{{ pillar }}">{% endif %}
+  {% if st %}<input type="hidden" name="st" value="{{ st }}">{% endif %}
+  <noscript><button class="button" type="submit">Apply</button></noscript>
+  <div class="field">Pillar
+    <div class="segmented">
+      <a href="{{ url(dimension, '', seg, '', st) }}" class="{{ 'on' if not pillar }}">All</a>
+      {% for p in pillars %}<a href="{{ url(dimension, p, seg, '', st) }}" class="{{ 'on' if p == pillar }}">{{ p }}</a>{% endfor %}
+    </div>
+  </div>
+  <div class="field">Exceptions
+    <div class="segmented">
+      <a href="{{ url(dimension, pillar, seg, c, '') }}" class="{{ 'on' if not st }}">All</a>
+      <a href="{{ url(dimension, pillar, seg, c, 'Alert') }}" class="{{ 'on' if st == 'Alert' }}">Alert</a>
+      <a href="{{ url(dimension, pillar, seg, c, 'Watch') }}" class="{{ 'on' if st == 'Watch' }}">Watch</a>
+    </div>
+  </div>
+  {% if pillar or seg or c or st or dimension != "Geography" %}<a class="clear" href="/kpi">Clear selection</a>{% endif %}
+</form>
+
+<section class="panel" aria-labelledby="heat-title">
+  <div class="panel-header">
+    <div><h2 id="heat-title">Pillars × {{ "overall" if dimension == "All" else dimension | lower }}</h2>
+    <p>A cell takes its most severe status. Coverage is KPIs assessed out of those reporting the segment.</p></div>
+  </div>
+  <div class="panel-body">
+    <div class="legend"><span><i class="dot ok"></i>On track</span><span><i class="dot watch"></i>Watch</span><span><i class="dot alert"></i>Alert</span><span><i class="dot none"></i>No data or suppressed</span></div>
+    <div class="matrix-wrap">
+    <table class="matrix">
+      <thead><tr><th>{{ "Scope" if dimension == "All" else dimension }}</th>{% for p in pillars %}<th>{{ p }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for line in columns %}
+        <tr><th scope="row">{{ "All members" if line[0].segment == "All" else line[0].segment }}</th>
+        {% for c_ in line %}<td>{% if c_.eligible %}<a class="heat-cell {{ c_.css }}{% if c_.pillar == pillar and c_.segment == seg %} selected{% elif pillar and c_.pillar != pillar %} dim{% endif %}" href="{{ c_.url }}"><strong>{{ c_.status }} <span aria-hidden="true">↗</span></strong><small>{{ c_.exceptions }} exception{{ "" if c_.exceptions == 1 else "s" }} · {{ c_.assessed }}/{{ c_.eligible }} assessed</small></a>{% else %}<span class="heat-cell empty"><strong>Not reported</strong><small>No KPI reports this segment</small></span>{% endif %}</td>{% endfor %}
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="empty-note">No results for this dimension yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p class="matrix-note">Each KPI is judged in its own latest complete week, month or quarter. Small samples are suppressed rather than judged.</p>
+  </div>
+</section>
+
+<section class="panel" aria-labelledby="exc-title">
+  <div class="panel-header">
+    <div><h2 id="exc-title">Exceptions{% if dimension != "All" %} by {{ dimension | lower }}{% endif %}</h2>
+    <p>Alerts first, then the furthest beyond tolerance.{% if pillar %} {{ pillar }} only.{% endif %}{% if seg %} {{ seg }} only.{% endif %}</p></div>
+  </div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Status</th><th>ID</th><th>KPI</th><th>Segment</th><th>Period</th><th class="num">Value</th><th class="num">Baseline</th><th>Signal</th></tr></thead>
+    <tbody>
+    {% for r in exceptions %}
+      <tr{% if r.component_id == c and (r.segment == seg or not seg) %} class="selected"{% endif %}>
+        <td><span class="badge {{ css(r.status) }}">{{ r.notification or r.status }}</span></td>
+        <td class="id">{{ r.kpi_id }}</td>
+        <td><a class="kpi-link" href="{{ url(dimension, pillar, r.segment if dimension != 'All' else '', r.component_id, st) }}">{{ r.component_name }}</a><span class="subtext">{{ r.kpi_name }}</span></td>
+        <td>{{ r.segment }}</td>
+        <td>{{ period(r.period_start, r.grain) }}</td>
+        <td class="num">{{ fmt(r.value, r.unit) }}</td>
+        <td class="num">{{ fmt(r.baseline, r.unit) }}</td>
+        <td class="muted">{{ r.signal or "" }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="empty-note">No exceptions in the latest periods for this selection.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if exception_total > exceptions | length %}<div class="table-footer">Showing {{ exceptions | length }} of {{ exception_total }}. Narrow by pillar or status to see the rest.</div>{% endif %}
+</section>
+{% endblock %}
+
+{% block drill %}
+{% set close = url(dimension, pillar if panel.mode == "component" else "", seg if panel.mode == "component" else "", "", st) %}
+{% if panel.mode == "component" %}
+  {% set info = panel.info %}{% set cur = panel.current %}
+  <div class="eyebrow">{{ info.pillar }} · {{ info.kpi_id }}</div>
+  <div class="drill-head"><h2>{{ info.component_name }}</h2><a class="close" href="{{ close }}" aria-label="Close drill-down">×</a></div>
+  <div class="scope">{{ info.kpi_name }} · {{ panel.scope }}</div>
+  {% if cur %}
+  <span class="badge {{ css(cur.status) }}">{{ cur.notification or cur.status }}</span>
+  <div class="stat-row">
+    <div class="stat"><div class="label">{{ period(cur.period_start, cur.grain) }}</div><div class="value">{{ fmt(cur.value, cur.unit) }}</div></div>
+    <div class="stat"><div class="label">Baseline</div><div class="value">{{ fmt(cur.baseline, cur.unit) or "—" }}</div><div class="caption">{% if cur.lower_limit is not none %}from {{ fmt(cur.lower_limit, cur.unit) }} {% endif %}{% if cur.upper_limit is not none %}to {{ fmt(cur.upper_limit, cur.unit) }}{% endif %}</div></div>
+    <div class="stat"><div class="label">Sample</div><div class="value">{{ fmt(cur.sample_size, "count") or "—" }}</div></div>
+  </div>
+  {% if cur.signal %}<div class="notice">{{ cur.signal }}</div>{% endif %}
+  {% else %}<p class="muted">No results for this scope yet.</p>{% endif %}
+  {% if panel.chart %}
+  <div class="section-title">Trend against baseline</div>
+  {{ panel.chart | safe }}
+  <div class="trend-legend"><span>— value</span><span>- - baseline</span><span>··· tolerance</span></div>
+  {% endif %}
+  {% if panel.segments %}
+  <div class="section-title">Latest by {{ dimension | lower }}</div>
+  <div class="chips">{% for r in panel.segments %}<a class="chip {{ css(r.status) }}{% if r.segment == seg %} on{% endif %}" href="{{ url(dimension, pillar, r.segment, c, st) }}" title="{{ r.status }}; baseline {{ fmt(r.baseline, r.unit) }}">{{ r.segment }} · {{ fmt(r.value, r.unit) }}</a>{% endfor %}</div>
+  {% endif %}
+  {% if panel.recent %}
+  <div class="section-title">Recent periods</div>
+  <table class="data">
+    <thead><tr><th>Period</th><th class="num">Value</th><th class="num">Baseline</th><th>Status</th></tr></thead>
+    <tbody>{% for r in panel.recent %}<tr><td>{{ period(r.period_start, r.grain) }}</td><td class="num">{{ fmt(r.value, r.unit) }}</td><td class="num">{{ fmt(r.baseline, r.unit) }}</td><td><span class="badge {{ css(r.status) }}">{{ r.status }}</span></td></tr>{% endfor %}</tbody>
+  </table>
+  {% endif %}
+  <div class="section-title">Definition</div>
+  <p class="definition">{{ info.definition }}</p>
+  <dl class="facts">
+    <dt>Owner</dt><dd>{{ info.owner }}</dd>
+    <dt>Period</dt><dd>{{ grains.get(info.grain, info.grain) }}</dd>
+    <dt>Direction</dt><dd>{{ directions.get(info.direction, info.direction) }}</dd>
+    <dt>Baseline</dt><dd>{{ baselines.get(info.baseline_method, info.baseline_method) }}{% if info.tolerance %}, tolerance {{ info.tolerance }} {{ tolerances.get(info.tolerance_kind, info.unit) }}{% endif %}</dd>
+  </dl>
+  <div class="actions">
+    <a class="button primary" href="{{ link(info.component_id, dimension if seg else 'All', seg or 'All') }}">Full KPI detail</a>
+    {% if panel.explore %}<a class="button" href="{{ panel.explore }}">Explore the records ↗</a>{% endif %}
+  </div>
+{% elif panel.mode in ("cell", "pillar") %}
+  <div class="eyebrow">{{ "Heatmap cell" if panel.mode == "cell" else "Pillar" }}</div>
+  <div class="drill-head"><h2>{{ panel.title }}</h2><a class="close" href="{{ close }}" aria-label="Close drill-down">×</a></div>
+  <div class="scope">{% if panel.mode == "cell" %}{{ dimension }}: {{ seg }}{% else %}All members{% endif %} · {{ panel.rows | length }} KPI component{{ "" if panel.rows | length == 1 else "s" }}, most severe first</div>
+  <ul class="drill-list">
+  {% for r in panel.rows %}
+    <li><a href="{{ url(dimension, pillar, seg, r.component_id, st) }}">
+      <span class="name">{{ r.kpi_id }} · {{ r.component_name }}</span>
+      <span class="val">{{ fmt(r.value, r.unit) }}</span>
+      <span class="meta"><span class="badge {{ css(r.status) }}">{{ r.status }}</span> &nbsp;{{ period(r.period_start, r.grain) }}{% if r.baseline is not none %} · baseline {{ fmt(r.baseline, r.unit) }}{% endif %}</span>
+    </a></li>
   {% else %}
-    <tr><td colspan="7" class="muted">No exceptions in the latest periods.</td></tr>
+    <li class="muted" style="padding:12px 0">No KPI reports this selection.</li>
   {% endfor %}
-  </tbody>
-</table>
+  </ul>
+{% else %}
+  <div class="eyebrow">Drill-down</div>
+  <div class="drill-head"><h2>{{ panel.title }}</h2></div>
+  <div class="scope">The most severe overall exceptions. Select one, a pillar or a heatmap cell to see its detail here.</div>
+  <ul class="drill-list">
+  {% for r in panel.rows %}
+    <li><a href="{{ url(dimension, '', '', r.component_id, st) }}">
+      <span class="name">{{ r.kpi_id }} · {{ r.component_name }}</span>
+      <span class="val">{{ fmt(r.value, r.unit) }}</span>
+      <span class="meta"><span class="badge {{ css(r.status) }}">{{ r.notification or r.status }}</span> &nbsp;{{ r.pillar }} · {{ period(r.period_start, r.grain) }} · baseline {{ fmt(r.baseline, r.unit) }}</span>
+    </a></li>
+  {% else %}
+    <li class="muted" style="padding:12px 0">Nothing needs attention overall.</li>
+  {% endfor %}
+  </ul>
+{% endif %}
 {% endblock %}

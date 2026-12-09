@@ -1,13 +1,31 @@
 {% extends "base.html" %}
 {% block title %}{{ heading }}{% endblock %}
-{% block body %}
-<div class="crumbs"><a href="/cube/{{ cube.name }}">{{ cube.title }}</a><span>{{ key }}</span></div>
-<h1>{{ heading }}</h1>
-<p class="muted">{{ cube.title }} · {{ key }}</p>
-<dl>{% for label, value in attributes %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+{% block crumbs %}<a href="/">Data explorer</a><span class="separator">/</span><a href="/cube/{{ cube.name }}">{{ cube.title }}</a><span class="separator">/</span><strong>{{ key }}</strong>{% endblock %}
+{% block center %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">{{ cube.title }} · {{ key }}</div>
+    <h1>{{ heading }}</h1>
+    <p>Everything recorded about this {{ cube.title | lower }}, from each cube that refers to it.</p>
+  </div>
+</div>
+<div class="entity-facts">
 {% for r in related %}
-<h2>{{ r.cube.title }} <span class="muted">by {{ r.via.title }}</span></h2>
-<dl>{% for label, value in r.totals %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
-<div class="bar"><a href="{{ r.explore }}">Explore</a> · <a href="{{ r.rows }}">Rows</a></div>
+  <section class="panel">
+    <div class="panel-header"><div><h2>{{ r.cube.title }}</h2><p>by {{ r.via.title | lower }}</p></div></div>
+    <div class="panel-body">
+      <dl class="facts">{% for label, value in r.totals %}<dt>{{ label }}</dt><dd><strong>{{ value }}</strong></dd>{% endfor %}</dl>
+      <div class="actions"><a class="button primary" href="{{ r.explore }}">Explore</a><a class="button" href="{{ r.rows }}">Rows</a></div>
+    </div>
+  </section>
+{% else %}
+  <div class="panel"><div class="empty-note">No other cube refers to this {{ cube.title | lower }}.</div></div>
 {% endfor %}
+</div>
+{% endblock %}
+{% block drill %}
+<div class="eyebrow">Attributes</div>
+<div class="drill-head"><h2>{{ heading }}</h2></div>
+<div class="scope">{{ cube.title }} {{ key }}</div>
+<dl class="facts">{% for label, value in attributes %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
 {% endblock %}

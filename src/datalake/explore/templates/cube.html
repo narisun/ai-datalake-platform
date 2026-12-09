@@ -1,24 +1,66 @@
 {% extends "base.html" %}
 {% block title %}{{ cube.title }}{% endblock %}
-{% block body %}
-<h1>{{ cube.title }}</h1>
-<div class="crumbs">{% for label, url in crumbs %}{% if loop.last %}<span>{{ label }}</span>{% else %}<a href="{{ url }}">{{ label }}</a>{% endif %}{% endfor %}</div>
-{% for group, links in regroup %}<div class="bar"><span class="label">{% if loop.first %}Group by{% endif %}</span><span class="group">{{ group }}</span>{% for label, url, on in links %}<a class="chip{% if on %} on{% endif %}" href="{{ url }}">{{ label }}</a>{% endfor %}</div>
-{% endfor %}
-<div class="bar"><span class="label">Measures</span>{% for label, url, on in measure_links %}<a class="chip{% if on %} on{% endif %}" href="{{ url }}">{{ label }}</a>{% endfor %}</div>
-<div class="bar"><a href="{{ view.rows_url() }}">Show the rows behind this view</a></div>
-<table>
-  <thead><tr>{% if view.by %}<th>{{ by_title }}</th>{% endif %}{% for m in measures %}<th class="num">{{ m.title }}</th>{% endfor %}<th></th></tr></thead>
-  <tbody>
-  {% for r in table %}
-    <tr>
-      {% if view.by %}<td>{% if r.drill %}<a href="{{ r.drill }}">{{ r.value if r.value is not none else "(none)" }}</a>{% elif r.name %}{{ r.name }} <span class="muted">{{ r.value }}</span>{% else %}{{ r.value if r.value is not none else "(none)" }}{% endif %}</td>{% endif %}
-      {% for cell in r.cells %}<td class="num">{{ cell }}</td>{% endfor %}
-      <td class="actions">{% if r.entity %}<a href="{{ r.entity }}">open</a>{% endif %}<a href="{{ r.rows }}">rows</a></td>
-    </tr>
-  {% else %}
-    <tr><td colspan="9" class="muted">No data for this view.</td></tr>
-  {% endfor %}
-  </tbody>
-</table>
+{% block crumbs %}<a href="/">Data explorer</a><span class="separator">/</span><strong>{{ cube.title }}</strong>{% endblock %}
+{% block center %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">Data explorer</div>
+    <h1>{{ cube.title }}</h1>
+    {% if cube.description %}<p>{{ cube.description }}</p>{% endif %}
+  </div>
+  <a class="button primary" href="{{ view.rows_url() }}">Show the rows ↗</a>
+</div>
+<nav class="trail" aria-label="Drill path">{% for label, url in crumbs %}{% if not loop.first %}<i>›</i>{% endif %}{% if loop.last %}<span>{{ label }}</span>{% else %}<a href="{{ url }}">{{ label }}</a>{% endif %}{% endfor %}</nav>
+<div class="filters">
+  <label>Group by
+    <select onchange="navigateTo(this.value, this)">
+      {% if not view.by %}<option value="" selected>Total only</option>{% endif %}
+      {% for group, links in regroup %}<optgroup label="{{ group }}">{% for label, url, on in links %}<option value="{{ url }}"{% if on %} selected{% endif %}>{{ label }}</option>{% endfor %}</optgroup>{% endfor %}
+    </select>
+  </label>
+  <div class="field">Measures
+    <div class="toggles">{% for label, url, on in measure_links %}<a class="toggle{% if on %} on{% endif %}" href="{{ url }}">{{ label }}</a>{% endfor %}</div>
+  </div>
+</div>
+<section class="panel">
+  <div class="panel-header"><div><h2>{% if view.by %}By {{ by_title | lower }}{% else %}Total{% endif %}</h2>
+  <p>{{ table | length }} row{{ "" if table | length == 1 else "s" }}.{% if drillable %} Select a value to drill down to {{ next_title | lower }}.{% endif %}</p></div></div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr>{% if view.by %}<th>{{ by_title }}</th>{% endif %}{% for m in measures %}<th class="num">{{ m.title }}</th>{% endfor %}<th></th></tr></thead>
+    <tbody>
+    {% for r in table %}
+      <tr>
+        {% if view.by %}<td>{% if r.drill %}<a class="kpi-link" href="{{ r.drill }}">{{ r.value if r.value is not none else "(none)" }}</a>{% elif r.name %}<strong>{{ r.name }}</strong> <span class="subtext">{{ r.value }}</span>{% else %}{{ r.value if r.value is not none else "(none)" }}{% endif %}</td>{% endif %}
+        {% for cell in r.cells %}<td class="num">{{ cell }}{% if loop.first and r.share is not none %}<span class="share" title="Share of the largest"><i style="width:{{ r.share }}%"></i></span>{% endif %}</td>{% endfor %}
+        <td class="num row-actions">{% if r.entity %}<a href="{{ r.entity }}">Open</a>{% endif %}<a href="{{ r.rows }}">Rows</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="9" class="empty-note">No data for this view.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}
+{% block drill %}
+<div class="eyebrow">Drill-down</div>
+<div class="drill-head"><h2>This view</h2></div>
+<div class="scope">{{ cube.title }}{% if view.by %} by {{ by_title | lower }}{% endif %}</div>
+<div class="section-title">Filters</div>
+{% if filters %}
+<ul class="filter-list">{% for label, without in filters %}<li><span>{{ label }}</span><a class="x" href="{{ without }}" aria-label="Remove filter {{ label }}" title="Remove">×</a></li>{% endfor %}</ul>
+<div class="actions"><a class="clear" href="{{ crumbs[0][1] }}">Clear all filters</a></div>
+{% else %}<p class="muted">None. Select a value in the table to filter and drill down.</p>{% endif %}
+{% if path %}
+<div class="section-title">Drill path</div>
+<ul class="levels">{% for title, on in path %}<li{% if on %} class="on"{% endif %}>{{ title }}</li>{% endfor %}</ul>
+{% endif %}
+<div class="section-title">Measures</div>
+<ul class="filter-list">{% for m in cube.measures.values() %}<li><span>{{ m.title }}</span><span class="muted">{{ "shown" if m in measures else "hidden" }}</span></li>{% endfor %}</ul>
+{% if cube.joined %}
+<div class="section-title">Linked cubes</div>
+<div class="tags">{% for name, title in cube.joined.items() %}<a class="tag" href="/cube/{{ name }}">{{ title }}</a>{% endfor %}</div>
+{% endif %}
+<div class="actions"><a class="button primary" href="{{ view.rows_url() }}">Show the rows behind this view</a></div>
 {% endblock %}

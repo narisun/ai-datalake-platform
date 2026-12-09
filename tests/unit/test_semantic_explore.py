@@ -113,7 +113,7 @@ def _manifest(**overrides: Any) -> dict[str, Any]:
         "model.p.agg_daily_revenue": plain,
     }
     nodes.update(overrides)
-    return {"nodes": nodes}
+    return {"metadata": {"generated_at": "2026-12-09T03:00:00.000000Z"}, "nodes": nodes}
 
 
 # --- the model generator -----------------------------------------------------------------
@@ -177,6 +177,8 @@ def test_each_role_is_offered_only_members_at_or_below_its_ceiling() -> None:
             "bad levels",
         ),
         ({"label": "nope"}, "label"),
+        ({"refresh_every": "soon"}, "refresh_every"),
+        ({"refresh_every": "1 hour'; drop table x --"}, "refresh_every"),
         ({"measures": [{"name": "amount", "type": "sum", "sql": "amount"}]}, "already used"),
     ],
 )
@@ -186,6 +188,18 @@ def test_bad_cube_blocks_are_refused(change: dict[str, Any], message: str) -> No
     spec.update(change)
     with pytest.raises(CubeModelError, match=message):
         build_cube_model(manifest, POLICY)
+
+
+def test_a_cube_may_reuse_results_until_the_next_dbt_build() -> None:
+    manifest = _manifest()
+    spec = manifest["nodes"]["model.p.fct_orders"]["config"]["meta"]["cube"]
+    spec["refresh_every"] = "1 hour"
+    cubes = {c["name"]: c for c in build_cube_model(manifest, POLICY)["cubes"]}
+    assert cubes["fct_orders"]["refresh_key"] == {
+        "every": "1 hour",
+        "sql": "SELECT '2026-12-09T03:00:00.000000Z'",
+    }
+    assert "refresh_key" not in cubes["dim_customer"]
 
 
 def test_hierarchies_may_drill_through_a_joined_cube_and_live_in_meta() -> None:
@@ -503,8 +517,8 @@ def test_bottom_level_links_to_the_entity_page(browser: TestClient) -> None:
     page = browser.get("/cube/fct_orders?by=customer_id&cut=country:GB").text
     # customer_id is the bottom of the hierarchy: no drill link, but the customer's page.
     assert 'href="/entity/dim_customer/1"' in page
-    assert 'Ada Lovelace <span class="muted">1</span>' in page
-    assert 'href="/cube/fct_orders?by=' not in page.split("<tbody>")[1]
+    assert '<strong>Ada Lovelace</strong> <span class="subtext">1</span>' in page
+    assert 'href="/cube/fct_orders?by=' not in page.split("<tbody>")[1].split("</tbody>")[0]
 
 
 def test_entity_page_shows_attributes_and_related_facts(browser: TestClient) -> None:
@@ -600,10 +614,18 @@ def test_rates_are_shown_as_percentages() -> None:
     assert format_measure("0.7254", Member("rate", "Rate", "number", format="percent")) == "72.5%"
 
 
-def test_regroup_chips_are_grouped_by_cube(browser: TestClient) -> None:
+def test_group_by_choices_are_grouped_by_cube(browser: TestClient) -> None:
     page = browser.get("/cube/fct_orders?by=country").text
-    assert '<span class="group">Customers</span>' in page
-    assert 'href="/cube/fct_orders?by=dim_customer.tier"' in page
+    assert '<optgroup label="Customers">' in page
+    assert 'value="/cube/fct_orders?by=dim_customer.tier"' in page
+
+
+def test_the_panel_lists_each_filter_with_a_link_that_removes_it(browser: TestClient) -> None:
+    page = browser.get("/cube/fct_orders?by=customer_id&cut=country:GB").text
+    panel = page[page.index('aria-label="Drill-down"') :]
+    assert "Country: GB" in panel
+    assert 'href="/cube/fct_orders?by=customer_id"' in panel
+    assert '<li class="on">Customer' in panel  # the current level of the drill path
 
 
 def test_entity_heading_uses_the_label_when_visible(fake: FakeCube) -> None:

@@ -18,13 +18,15 @@ Everything is queried through Cube as the viewer's role, so Trino's rules apply.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from datalake.explore import kpi
@@ -46,10 +48,30 @@ from datalake.explore.navigation import (
 
 ROLE_COOKIE = "datalake_role"
 _TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+_STATIC = Path(__file__).parent / "static"
+# The page shell links to the KPI monitor from every page.
+cast(dict[str, Any], _TEMPLATES.env.globals)["monitor_url"] = kpi.monitor_url
 
 
-def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
-    app = FastAPI(title="Data explorer", docs_url=None, redoc_url=None, openapi_url=None)
+def create_app(client: CubeClient, roles: Sequence[str], keep_warm: bool = True) -> FastAPI:
+    """The app. With keep_warm, it keeps Cube's cache warm for the KPI pages while it
+    serves (see kpi.KeepWarm)."""
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
+        task = asyncio.create_task(warm.run()) if keep_warm else None
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+    app = FastAPI(
+        title="Data explorer", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+    )
+    app.mount("/static", StaticFiles(directory=_STATIC), name="static")
     known_roles = tuple(sorted(roles))
 
     def role_of(request: Request) -> str | None:
@@ -66,7 +88,7 @@ def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
     def problem(request: Request, role: str, message: str, status: int = 400) -> HTMLResponse:
         return page(request, "problem.html", role, status=status, message=message)
 
-    kpi.register(app, client, role_of, page, problem)
+    warm = kpi.register(app, client, role_of, page, problem, known_roles)
 
     async def cubes_for(role: str) -> dict[str, CubeInfo]:
         return cubes_from_meta(await client.meta(role))
@@ -91,7 +113,13 @@ def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
             cubes = await cubes_for(role)
         except CubeError as exc:
             return problem(request, role, str(exc), 502)
-        return page(request, "home.html", role, cubes=sorted(cubes.values(), key=lambda c: c.title))
+        return page(
+            request,
+            "home.html",
+            role,
+            nav="data",
+            cubes=sorted(cubes.values(), key=lambda c: c.title),
+        )
 
     @app.get("/cube/{name}", response_class=HTMLResponse)
     async def cube_view(
@@ -118,8 +146,11 @@ def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
         measures = [cube.measures[n] for n in (view.measures or tuple(cube.measures))]
         by_dimension = view.by.partition(":")[0]
         member = cube.dimensions.get(by_dimension)
+        first = measures[0] if measures else None
+        values = [_number(row.get(f"{cube.name}.{first.name}")) if first else None for row in rows]
+        largest = max((abs(v) for v in values if v is not None), default=0.0)
         table = []
-        for row in rows:
+        for row, amount in zip(rows, values, strict=True):
             value = row_value(row, view, cube) if view.by else None
             below = view.drill(value, cube) if view.by else None
             narrowed = (
@@ -137,14 +168,24 @@ def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
                     "cells": [
                         format_measure(row.get(f"{cube.name}.{m.name}"), m) for m in measures
                     ],
+                    "share": round(100 * abs(amount) / largest, 1)
+                    if view.by and amount is not None and largest
+                    else None,
                 }
             )
+        below = cube.next_level(view.by) if view.by else ""
         return page(
             request,
             "cube.html",
             role,
+            nav="data",
+            nav_cube=cube,
             cube=cube,
             view=view,
+            filters=_filter_links(view, cube),
+            path=_drill_path(view, cube),
+            drillable=bool(below),
+            next_title=_by_title(replace(view, by=below), cube) if below else "",
             by_title=_by_title(view, cube),
             measures=measures,
             table=table,
@@ -186,6 +227,8 @@ def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
             request,
             "rows.html",
             role,
+            nav="data",
+            nav_cube=cube,
             cube=cube,
             view=view,
             columns=columns,
@@ -279,6 +322,8 @@ def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
             request,
             "entity.html",
             role,
+            nav="data",
+            nav_cube=cube,
             cube=cube,
             key=key,
             heading=str(named) if named else f"{cube.title} {key}",
@@ -301,6 +346,45 @@ def _by_title(view: View, cube: CubeInfo) -> str:
         return ""
     title = cube.dimensions[dimension].title
     return f"{title} ({granularity})" if granularity else title
+
+
+def _number(value: object) -> float | None:
+    try:
+        return None if value is None or value == "" else float(str(value))
+    except ValueError:
+        return None
+
+
+def _filter_links(view: View, cube: CubeInfo) -> list[tuple[str, str]]:
+    """Each filter of the view as (label, the view without it)."""
+    links: list[tuple[str, str]] = []
+    for index, cut in enumerate(view.cuts):
+        member = cube.dimensions.get(cut.dimension)
+        title = member.title if member else cut.dimension
+        shown = cut.value if cut.value is not None else "(none)"
+        rest = view.cuts[:index] + view.cuts[index + 1 :]
+        links.append((f"{title}: {shown}", replace(view, cuts=rest).url()))
+    return links
+
+
+def _drill_path(view: View, cube: CubeInfo) -> list[tuple[str, bool]]:
+    """The levels of the drill path the view is on, as (title, is_current)."""
+    dimension, _, granularity = view.by.partition(":")
+    if not dimension:
+        return []
+    if dimension == cube.time_dimension:
+        current = granularity or "year"
+        return [(level.capitalize(), level == current) for level in TIME_LEVELS]
+    for levels in cube.hierarchies:
+        if dimension in levels:
+            return [
+                (
+                    cube.dimensions[level].title if level in cube.dimensions else level,
+                    level == dimension,
+                )
+                for level in levels
+            ]
+    return []
 
 
 def _regroup_links(view: View, cube: CubeInfo) -> list[tuple[str, list[tuple[str, str, bool]]]]:

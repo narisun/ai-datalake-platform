@@ -1,6 +1,10 @@
 {% extends "base.html" %}
-{% block body %}
-<h1>That view could not be shown</h1>
+{% block title %}Not shown{% endblock %}
+{% block crumbs %}<strong>Not shown</strong>{% endblock %}
+{% block layout_class %} single{% endblock %}
+{% block drill_panel %}{% endblock %}
+{% block center %}
+<div class="page-heading"><div><div class="eyebrow">Problem</div><h1>That view could not be shown</h1></div></div>
 <p class="notice">{{ message }}</p>
-<p><a href="/">Back to the cubes</a></p>
+<div class="actions"><a class="button" href="/">Back to the cubes</a><a class="button" href="/kpi">KPI monitor</a></div>
 {% endblock %}

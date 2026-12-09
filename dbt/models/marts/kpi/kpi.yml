@@ -138,6 +138,7 @@ models:
         cube:
           title: KPI results
           primary_key: result_id
+          refresh_every: 1 hour
           measures:
             - {name: results, type: count, title: Results}
             - {name: exceptions, type: sum, sql: is_exception, title: Exceptions}
@@ -186,6 +187,7 @@ models:
         cube:
           title: KPI catalog
           primary_key: component_id
+          refresh_every: 1 hour
           label: component_name
           measures:
             - {name: components, type: count, title: Components}

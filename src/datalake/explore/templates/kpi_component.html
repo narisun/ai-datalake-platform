@@ -1,38 +1,61 @@
 {% extends "base.html" %}
 {% block title %}{{ info.kpi_id }} {{ info.component_name }}{% endblock %}
-{% block body %}
-<h1>{{ info.kpi_id }} {{ info.component_name }}</h1>
-<div class="crumbs"><a href="/kpi{% if dimension != 'All' %}?dim={{ dimension | urlencode }}{% endif %}">KPI monitor</a><a href="{{ link(info.component_id) }}">{{ info.kpi_name }}</a>{% if dimension != "All" %}<span>{{ dimension }}: {{ segment }}</span>{% endif %}</div>
-<p>{{ info.definition }}</p>
-<dl>
-  <dt>Owner</dt><dd>{{ info.owner }}</dd>
-  <dt>Reporting period</dt><dd>{{ {"W": "Weekly", "M": "Monthly", "Q": "Quarterly"}.get(info.grain, info.grain) }}</dd>
-  <dt>Favourable</dt><dd>{{ {"higher": "Higher", "lower": "Lower", "range": "Within a range", "none": "Informational, not monitored"}.get(info.direction, info.direction) }}</dd>
-  <dt>Baseline</dt><dd>{{ {"median13": "Median of the previous 13 periods", "prior_year": "Same period last year", "target": "Target", "none": "None"}.get(info.baseline_method, info.baseline_method) }}{% if info.tolerance %}, tolerance {{ info.tolerance }} {{ {"pp": "percentage points", "pct": "percent", "abs": info.unit}.get(info.tolerance_kind, "") }}{% endif %}</dd>
-</dl>
-{% if current %}
-<div class="tiles">
-  <div class="tile"><span class="muted">{{ period(current.period_start, current.grain) }}</span><b>{{ fmt(current.value, current.unit) }}</b><span class="status {{ css(current.status) }}">{{ current.status }}</span></div>
-  <div class="tile"><span class="muted">Baseline</span><b>{{ fmt(current.baseline, current.unit) }}</b><span class="muted">{% if current.lower_limit is not none %}from {{ fmt(current.lower_limit, current.unit) }} {% endif %}{% if current.upper_limit is not none %}to {{ fmt(current.upper_limit, current.unit) }}{% endif %}</span></div>
-  <div class="tile"><span class="muted">Sample</span><b>{{ fmt(current.sample_size, "count") }}</b></div>
+{% block crumbs %}<a href="/kpi">Organization performance</a><span class="separator">/</span><a href="{{ url('Geography', info.pillar) }}">{{ info.pillar }}</a><span class="separator">/</span><strong>{{ info.kpi_id }} {{ info.component_name }}</strong>{% endblock %}
+{% block center %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">{{ info.pillar }} · {{ info.kpi_id }} · {{ info.kpi_name }}</div>
+    <h1>{{ info.component_name }}</h1>
+    <p>{{ info.definition }}</p>
+  </div>
+  {% if explore %}<a class="button primary" href="{{ explore }}">Explore the records ↗</a>{% endif %}
 </div>
+<div class="context-bar"><span>{% if dimension != "All" %}{{ dimension }}: <strong>{{ segment }}</strong> · <a href="{{ link(info.component_id) }}">show all members</a>{% else %}All members{% endif %}</span></div>
+{% if current %}
+<section class="pillars" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+  <div class="pillar-card"><div class="pillar-top"><span class="pillar-name">{{ period(current.period_start, current.grain) }}</span><span class="badge {{ css(current.status) }}">{{ current.notification or current.status }}</span></div><div class="lead-value">{{ fmt(current.value, current.unit) }}</div><div class="lead-label">{{ current.signal or "Latest complete period" }}</div></div>
+  <div class="pillar-card"><div class="pillar-top"><span class="pillar-name">Baseline</span></div><div class="lead-value">{{ fmt(current.baseline, current.unit) or "—" }}</div><div class="lead-label">{% if current.lower_limit is not none %}from {{ fmt(current.lower_limit, current.unit) }} {% endif %}{% if current.upper_limit is not none %}to {{ fmt(current.upper_limit, current.unit) }}{% endif %}</div></div>
+  <div class="pillar-card"><div class="pillar-top"><span class="pillar-name">Sample</span></div><div class="lead-value">{{ fmt(current.sample_size, "count") or "—" }}</div><div class="lead-label">records in the period</div></div>
+</section>
 {% endif %}
-{% if explore %}<div class="bar"><a href="{{ explore }}">Explore the records behind it</a></div>{% endif %}
-<h2>Trend{% if dimension != "All" %}: {{ segment }}{% endif %}</h2>
-{% if chart %}{{ chart | safe }}
-<div class="legend"><span>— value</span><span>- - baseline</span><span>··· tolerance limits</span></div>
-{% else %}<p class="muted">Not enough periods to draw a trend.</p>{% endif %}
-<table>
-  <thead><tr><th>Period</th><th class="num">Value</th><th class="num">Baseline</th><th class="num">Sample</th><th>Status</th></tr></thead>
-  <tbody>
-  {% for r in recent %}
-    <tr><td>{{ period(r.period_start, r.grain) }}</td><td class="num">{{ fmt(r.value, r.unit) }}</td><td class="num">{{ fmt(r.baseline, r.unit) }}</td><td class="num">{{ fmt(r.sample_size, "count") }}</td><td><span class="status {{ css(r.status) }}">{{ r.status }}</span></td></tr>
-  {% endfor %}
-  </tbody>
-</table>
-<h2>Latest period by segment</h2>
+<section class="panel">
+  <div class="panel-header"><div><h2>Trend{% if dimension != "All" %}: {{ segment }}{% endif %}</h2><p>Each point is coloured by its status.</p></div></div>
+  <div class="panel-body">
+  {% if chart %}{{ chart | safe }}
+  <div class="trend-legend"><span>— value</span><span>- - baseline</span><span>··· tolerance limits</span></div>
+  {% else %}<p class="muted">Not enough periods to draw a trend.</p>{% endif %}
+  </div>
+</section>
+<section class="panel">
+  <div class="panel-header"><div><h2>Recent periods</h2></div></div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Period</th><th class="num">Value</th><th class="num">Baseline</th><th class="num">Sample</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for r in recent %}
+      <tr><td>{{ period(r.period_start, r.grain) }}</td><td class="num">{{ fmt(r.value, r.unit) }}</td><td class="num">{{ fmt(r.baseline, r.unit) }}</td><td class="num">{{ fmt(r.sample_size, "count") }}</td><td><span class="badge {{ css(r.status) }}">{{ r.status }}</span></td></tr>
+    {% else %}
+      <tr><td colspan="5" class="empty-note">No results yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}
+{% block drill %}
+<div class="eyebrow">Drill-down</div>
+<div class="drill-head"><h2>Latest period by segment</h2></div>
+<div class="scope">Select a segment to see its trend.</div>
 {% for name, rows in breakdowns %}
-<div class="bar"><span class="label">{{ name }}</span>{% for r in rows %}<a class="chip {{ css(r.status) }}" href="{{ link(info.component_id, name, r.segment) }}" title="{{ r.status }}; baseline {{ fmt(r.baseline, r.unit) }}">{{ r.segment }} {{ fmt(r.value, r.unit) }}</a>{% endfor %}</div>
+<div class="section-title">{{ name }}</div>
+<div class="chips">{% for r in rows %}<a class="chip {{ css(r.status) }}{% if name == dimension and r.segment == segment %} on{% endif %}" href="{{ link(info.component_id, name, r.segment) }}" title="{{ r.status }}; baseline {{ fmt(r.baseline, r.unit) }}">{{ r.segment }} · {{ fmt(r.value, r.unit) }}</a>{% endfor %}</div>
 {% else %}<p class="muted">No segment breakdowns for this KPI.</p>
 {% endfor %}
+<div class="section-title">About this KPI</div>
+<dl class="facts">
+  <dt>Owner</dt><dd>{{ info.owner }}</dd>
+  <dt>Reporting period</dt><dd>{{ grains.get(info.grain, info.grain) }}</dd>
+  <dt>Favourable</dt><dd>{{ directions.get(info.direction, info.direction) }}</dd>
+  <dt>Baseline</dt><dd>{{ baselines.get(info.baseline_method, info.baseline_method) }}{% if info.tolerance %}, tolerance {{ info.tolerance }} {{ tolerances.get(info.tolerance_kind, info.unit) }}{% endif %}</dd>
+</dl>
 {% endblock %}
