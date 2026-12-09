@@ -41,7 +41,9 @@ def main() -> int:
     else:
         query = json.loads(sys.argv[3])
         for _ in range(30):  # Cube answers "Continue wait" while a query runs
-            response = httpx.post(f"{CUBE}/load", headers=headers, json={"query": query}, timeout=60)
+            response = httpx.post(
+                f"{CUBE}/load", headers=headers, json={"query": query}, timeout=60
+            )
             if response.json().get("error") != "Continue wait":
                 break
             time.sleep(1)

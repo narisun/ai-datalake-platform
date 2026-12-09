@@ -50,6 +50,15 @@ class ControlStore(Protocol):
         """Return whether a value was removed."""
         ...
 
+    # Exclusive runs
+    def try_lock_process(self, process_id: int) -> bool:
+        """Take the process's run lock for this session; False if another session holds
+        it. The lock ends with unlock_process or when the session ends, so a run that
+        crashes never leaves it behind."""
+        ...
+
+    def unlock_process(self, process_id: int) -> None: ...
+
     # Runs
     def start_run(self, run: RunStart) -> None: ...
 

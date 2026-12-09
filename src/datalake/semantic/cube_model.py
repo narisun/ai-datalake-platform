@@ -14,9 +14,12 @@ dbt stays the one home for definitions. A model becomes a cube when its YAML has
           joins:
             - {to: dim_customer, relationship: many_to_one, column: customer_id}
           hierarchies:
-            - {name: geography, levels: [country, customer_id]}
+            - {name: geography, levels: [dim_customer.region, country, customer_id]}
+          label: customer_name   # optional: the column that names one row
 
-Every column becomes a dimension. Who may see each cube and member comes from
+Every column becomes a dimension. A hierarchy is a drill path; a level may name a
+column of a joined cube as `<cube>.<column>`. Hierarchies and the label go in the
+cube's `meta`, which is where the explorer reads them. Who may see each cube and member comes from
 access.yml, the same source as Trino's rules, so Cube's metadata leaves out what Trino
 would refuse. Trino still enforces it: Cube queries as the caller's role.
 """
@@ -159,6 +162,9 @@ def _cube(
     for measure in spec.get("measures") or []:
         measure_name = _name(measure.get("name"), f"{where}.measures.name")
         kind = str(measure.get("type") or "")
+        if measure_name in columns or measure_name in levels:
+            # Cube refuses the whole model, for every role, over one clash.
+            raise CubeModelError(f"{where}.measures.{measure_name}: name is already used")
         if kind not in MEASURE_TYPES:
             raise CubeModelError(f"{where}.measures.{measure_name}: unknown type {kind!r}")
         entry: dict[str, Any] = {"name": measure_name, "type": kind}
@@ -179,20 +185,22 @@ def _cube(
     if not measures:
         raise CubeModelError(f"{where}: needs at least one measure")
 
+    joined = {join["name"] for join in joins}
     hierarchies: list[dict[str, Any]] = []
     for hierarchy in spec.get("hierarchies") or []:
         hierarchy_name = _name(hierarchy.get("name"), f"{where}.hierarchies.name")
-        members = [
-            _name(level, f"{where}.hierarchies.{hierarchy_name}")
-            for level in hierarchy.get("levels") or []
-        ]
-        missing = [level for level in members if level not in columns]
-        if missing or len(members) < 2:
+        members = [str(level) for level in hierarchy.get("levels") or []]
+        bad = [level for level in members if not _is_level(level, columns, joined, specs)]
+        if bad or len(members) < 2:
             raise CubeModelError(f"{where}.hierarchies.{hierarchy_name}: bad levels {members}")
         entry = {"name": hierarchy_name, "levels": members}
         if hierarchy.get("title"):
             entry["title"] = str(hierarchy["title"])
         hierarchies.append(entry)
+
+    label = spec.get("label")
+    if label is not None and _name(label, f"{where}.label") not in columns:
+        raise CubeModelError(f"{where}.label: no column {label!r}")
 
     policies = _policies(dataset, levels, rules)
     if not policies:
@@ -208,6 +216,8 @@ def _cube(
             "links": links,
             "domain": dataset.domain,
             "classification": dataset.classification.name.lower(),
+            "hierarchies": hierarchies,
+            "label": str(label or ""),
         },
     }
     if dataset.description:
@@ -216,10 +226,23 @@ def _cube(
         cube["joins"] = joins
     cube["dimensions"] = dimensions
     cube["measures"] = measures
-    if hierarchies:
-        cube["hierarchies"] = hierarchies
     cube["access_policy"] = policies
     return cube
+
+
+def _is_level(
+    level: str,
+    columns: Mapping[str, Any],
+    joined: set[str],
+    specs: Mapping[str, tuple[Mapping[str, Any], Mapping[str, Any], Dataset]],
+) -> bool:
+    """A column of this cube, or `<cube>.<column>` of a cube this one joins to."""
+    target, dot, column = level.partition(".")
+    if not dot:
+        return bool(_NAME.fullmatch(level)) and level in columns
+    if target not in joined or not _NAME.fullmatch(column):
+        return False
+    return any(c.name == column for c in specs[target][2].columns)
 
 
 def _policies(

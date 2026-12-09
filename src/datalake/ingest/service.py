@@ -64,7 +64,7 @@ async def run_ingest(
     does not build on a load that is known to be incomplete.
     """
     outcomes: list[FileOutcome] = []
-    with control.start(PROCESS) as run:
+    with control.start(PROCESS, exclusive=True) as run:
         dependencies = build(run.config(IngestSettings))
         sources = [s for s in dependencies.sources if only is None or s.name == only]
         if only is not None and not sources:

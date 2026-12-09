@@ -10,6 +10,7 @@ from datalake.control import (
     ConfigError,
     ConfigResolver,
     Control,
+    ProcessBusyError,
     ProcessDisabledError,
     ProcessNotRegisteredError,
 )
@@ -288,3 +289,43 @@ def test_uuid7_ids_are_valid_and_sort_by_time() -> None:
 
     assert uuid.UUID(first).version == 7
     assert first < second
+
+
+# --- exclusive runs -------------------------------------------------------------------
+
+
+def test_an_exclusive_run_is_refused_while_another_session_runs_it(
+    store: InMemoryControlStore,
+) -> None:
+    elsewhere = InMemoryControlStore(locks=store.locks)  # another session, same database
+    ingest = store.find_process("ingest")
+    assert ingest is not None
+    assert elsewhere.try_lock_process(ingest.process_id)
+
+    with pytest.raises(ProcessBusyError, match="already running"):
+        with _control(store).start("ingest", exclusive=True):
+            pytest.fail("the block must not run")
+    assert store.list_runs(None, 10) == []  # refused before anything was recorded
+
+    elsewhere.unlock_process(ingest.process_id)
+    with _control(store).start("ingest", exclusive=True):
+        pass
+    assert [r.status for r in store.list_runs(None, 10)] == ["succeeded"]
+
+
+def test_the_lock_is_released_when_a_run_fails(store: InMemoryControlStore) -> None:
+    with pytest.raises(RuntimeError), _control(store).start("ingest", exclusive=True):
+        raise RuntimeError("boom")
+
+    assert store.locks == set()
+    with _control(store).start("ingest", exclusive=True):
+        pass
+
+
+def test_exclusive_runs_of_different_processes_and_plain_runs_may_overlap(
+    store: InMemoryControlStore,
+) -> None:
+    control = _control(store)
+    with control.start("ingest", exclusive=True), control.start("transform", exclusive=True):
+        with control.start("ingest"), control.start("ingest"):
+            pass

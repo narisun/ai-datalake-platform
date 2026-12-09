@@ -3,6 +3,7 @@ version: "0.1.0"
 profile: datalake
 
 model-paths: ["models"]
+seed-paths: ["seeds"]
 test-paths: ["tests"]
 
 # Layers
@@ -29,3 +30,7 @@ models:
       +schema: marts
       +materialized: table
       +on_table_exists: replace
+
+seeds:
+  datalake:
+    +schema: marts

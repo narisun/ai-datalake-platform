@@ -5,7 +5,9 @@ in the order the user chose them) and the measures. All of it is in the URL:
 
     /cube/fct_orders?by=ordered_at:month&cut=ordered_at:2026|country:GB&m=revenue
 
-- `by` is a dimension, with a granularity for a time dimension.
+- `by` is a dimension, with a granularity for a time dimension. A dimension of a cube
+  this one joins to is named `<cube>.<dimension>`, such as `dim_member.state`: a fact
+  can be grouped and cut by its dimensions' attributes.
 - `cut` is a `|`-separated list of `dimension:value`. A time value is a period:
   `2026`, `2026-Q4`, `2026-11` or `2026-11-05`. `~` means "no value" (null).
   A literal `|`, `\\` or leading `~` in a value is escaped with `\\`.
@@ -50,6 +52,7 @@ class Member:
     type: str
     links_to: str = ""  # the cube whose entity page this value identifies
     format: str = ""
+    cube: str = ""  # for a joined cube's dimension, that cube; "" for the cube's own
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +65,18 @@ class CubeInfo:
     hierarchies: tuple[tuple[str, ...], ...]
     time_dimension: str
     primary_key: str
+    label: str = ""  # the dimension that names one row, such as a member's name
+    joined: Mapping[str, str] = field(default_factory=dict[str, str])  # cube -> its title
+    # A key dimension -> the dimension that names its values (customer_id -> its name),
+    # when the role may see the name.
+    names: Mapping[str, str] = field(default_factory=dict[str, str])
+
+    def member(self, key: str) -> str:
+        """Cube's full name for a dimension or measure key."""
+        return key if "." in key else f"{self.name}.{key}"
+
+    def own_dimensions(self) -> dict[str, Member]:
+        return {key: d for key, d in self.dimensions.items() if not d.cube}
 
     def next_level(self, by: str) -> str:
         """The level below `by`, or "" at the bottom."""
@@ -90,7 +105,9 @@ def _format_alias(raw: object) -> str:
 
 
 def cubes_from_meta(meta: Mapping[str, Any]) -> dict[str, CubeInfo]:
-    cubes: dict[str, CubeInfo] = {}
+    """The cubes a role may see. A fact also gets the dimensions of each cube its keys
+    join to (`dim_member.state`), when the role may see that cube."""
+    own: dict[str, tuple[Mapping[str, Any], dict[str, Member], dict[str, Member]]] = {}
     for raw in meta.get("cubes") or []:
         name = str(raw["name"])
         info = raw.get("meta") or {}
@@ -117,26 +134,49 @@ def cubes_from_meta(meta: Mapping[str, Any]) -> dict[str, CubeInfo]:
             )
             for m in raw.get("measures") or []
         }
+        own[name] = (raw, dimensions, measures)
+
+    cubes: dict[str, CubeInfo] = {}
+    for name, (raw, dimensions, measures) in own.items():
+        info = raw.get("meta") or {}
+        primary_key = str(info.get("primary_key") or "")
+        every = dict(dimensions)
+        joined: dict[str, str] = {}
+        names: dict[str, str] = {}
+        own_label = str(info.get("label") or "")
+        if own_label in dimensions and primary_key in dimensions:
+            names[primary_key] = own_label
+        for column, target in (info.get("links") or {}).items():
+            if target == name or target not in own or column not in dimensions:
+                continue
+            target_info = own[target][0].get("meta") or {}
+            for key, dimension in own[target][1].items():
+                # Its key is the fact's own column; its dates are not this cube's time.
+                if key == target_info.get("primary_key") or dimension.type == "time":
+                    continue
+                every[f"{target}.{key}"] = replace(dimension, name=f"{target}.{key}", cube=target)
+            joined[target] = str(own[target][0].get("title") or target)
+            if f"{target}.{target_info.get('label')}" in every:
+                names[column] = f"{target}.{target_info.get('label')}"
         hierarchies = tuple(
             levels
-            for h in raw.get("hierarchies") or []
-            if len(
-                levels := tuple(
-                    short(level) for level in h.get("levels") or [] if short(level) in dimensions
-                )
-            )
-            > 1
+            for h in info.get("hierarchies") or []
+            if len(levels := tuple(str(lv) for lv in h.get("levels") or [] if str(lv) in every)) > 1
         )
         time_dimension = str(info.get("time_dimension") or "")
+        label = str(info.get("label") or "")
         cubes[name] = CubeInfo(
             name=name,
             title=str(raw.get("title") or name),
             description=str(raw.get("description") or ""),
-            dimensions=dimensions,
+            dimensions=every,
             measures=measures,
             hierarchies=hierarchies,
             time_dimension=time_dimension if time_dimension in dimensions else "",
-            primary_key=str(info.get("primary_key") or ""),
+            primary_key=primary_key,
+            label=label if label in dimensions else "",
+            joined=joined,
+            names=names,
         )
     return cubes
 
@@ -325,7 +365,7 @@ def _filters(view: View, cube: CubeInfo) -> tuple[list[dict[str, Any]], Period |
     filters: list[dict[str, Any]] = []
     period: Period | None = None
     for cut in view.cuts:
-        member = f"{cube.name}.{cut.dimension}"
+        member = cube.member(cut.dimension)
         if cut.dimension == cube.time_dimension:
             if cut.value is None:
                 filters.append({"member": member, "operator": "notSet"})
@@ -354,7 +394,9 @@ def grouped_query(view: View, cube: CubeInfo, limit: int = 500) -> dict[str, Any
     if dimension == cube.time_dimension:
         query["order"] = [[f"{cube.name}.{dimension}", "asc"]]
     elif dimension:
-        query["dimensions"] = [f"{cube.name}.{dimension}"]
+        query["dimensions"] = [cube.member(dimension)]
+        if dimension in cube.names:
+            query["dimensions"].append(cube.member(cube.names[dimension]))
         query["order"] = [[measures[0], "desc"]]
     return query
 
@@ -362,7 +404,7 @@ def grouped_query(view: View, cube: CubeInfo, limit: int = 500) -> dict[str, Any
 def rows_query(view: View, cube: CubeInfo, limit: int = 200) -> dict[str, Any]:
     filters, period = _filters(view, cube)
     query: dict[str, Any] = {
-        "dimensions": [f"{cube.name}.{d}" for d in cube.dimensions],
+        "dimensions": [cube.member(d) for d in cube.own_dimensions()],
         "filters": filters,
         "ungrouped": True,
         "limit": limit,
@@ -386,8 +428,17 @@ def row_value(row: Mapping[str, Any], view: View, cube: CubeInfo) -> str | None:
     if dimension == cube.time_dimension:
         raw = row.get(f"{cube.name}.{dimension}.{granularity}")
         return None if raw is None else period_label(str(raw), granularity)
-    raw = row.get(f"{cube.name}.{dimension}")
+    raw = row.get(cube.member(dimension))
     return None if raw is None else str(raw)
+
+
+def row_name(row: Mapping[str, Any], view: View, cube: CubeInfo) -> str:
+    """The name of the value of `by` in one row, such as a member's name; "" if none."""
+    dimension = view.by.partition(":")[0]
+    if dimension not in cube.names:
+        return ""
+    raw = row.get(cube.member(cube.names[dimension]))
+    return "" if raw is None else str(raw)
 
 
 def format_measure(value: object, member: Member) -> str:
@@ -397,6 +448,8 @@ def format_measure(value: object, member: Member) -> str:
         number = float(str(value))
     except ValueError:
         return str(value)
+    if member.format == "percent":  # the average of a 0/1 flag
+        return f"{number * 100:.1f}%"
     match = re.search(r"_(\d)$", member.format)
     if match:
         return f"{number:,.{int(match.group(1))}f}"

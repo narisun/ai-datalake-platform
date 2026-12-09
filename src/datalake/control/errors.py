@@ -25,6 +25,17 @@ class ProcessDisabledError(ControlError):
         self.name = name
 
 
+class ProcessBusyError(ControlError):
+    """Another run of the process is still going, and two may not overlap."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(
+            f"process {name!r} is already running elsewhere; this run did nothing. "
+            "Try again when that run has finished"
+        )
+        self.name = name
+
+
 class ConfigError(ControlError):
     """Configuration is missing, refers to something that does not exist, or is invalid."""
 

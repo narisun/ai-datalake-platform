@@ -1,0 +1,20 @@
+version: 2
+
+seeds:
+  - name: kpi_register
+    description: >
+      The KPI register of the MAF KPI framework: every KPI component with its unit, reporting period, favourable direction, baseline, tolerance, minimum sample, owner and definition. The one place these settings are kept; the monitoring layer (kpi_results) reads them. KPIs whose source system is not connected yet have one row with status 'Source not connected'.
+    config:
+      tags: [internal]
+      column_types:
+        tolerance: double
+        min_sample: integer
+        immediate_alert: boolean
+        target: double
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: component_id
+        data_tests: [unique, not_null]

@@ -1,0 +1,936 @@
+version: 2
+
+# The membership star schema. Facts join to dimensions by key; each `meta.cube`
+# block makes the model a cube in the semantic layer (see datalake.semantic).
+
+models:
+  - name: dim_member
+    description: >
+      One row per member: where they live, their segment and age band. Name, contact details and postal code are personal data; the condition is health data.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+          glossary: ["Business.Member"]
+        cube:
+          title: Members
+          primary_key: member_id
+          label: full_name
+          measures:
+            - {name: members, type: count, title: Members}
+          hierarchies:
+            - {name: geography, title: Geography, levels: [region, state, city, member_id]}
+            - {name: members, title: Members, levels: [segment, age_band, member_id]}
+    columns:
+      - name: member_id
+        description: "Member identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: full_name
+        description: "Member's full name."
+        data_type: varchar
+        config:
+          tags: [confidential]
+      - name: email
+        description: "Member's email address."
+        data_type: varchar
+        config:
+          tags: [confidential]
+      - name: phone
+        description: "Member's mobile phone number."
+        data_type: varchar
+        config:
+          tags: [confidential]
+      - name: region
+        description: "US Census region: Northeast, Midwest, South or West."
+        data_type: varchar
+      - name: state
+        description: "US state, as a two-letter code."
+        data_type: varchar
+      - name: city
+        description: "City."
+        data_type: varchar
+      - name: postal_code
+        description: "ZIP code."
+        data_type: varchar
+        config:
+          tags: [confidential]
+      - name: segment
+        description: "Senior, Adult, Child or Memory care."
+        data_type: varchar
+      - name: age_band
+        description: "Age today: 0-17, 18-34, 35-49, 50-64, 65-74, 75-84 or 85+."
+        data_type: varchar
+      - name: gender
+        description: "Gender as the member gave it."
+        data_type: varchar
+      - name: primary_condition
+        description: "The main condition the member's ID is for. Health data."
+        data_type: varchar
+        config:
+          tags: [restricted]
+      - name: preferred_channel
+        description: "How the member first came to us."
+        data_type: varchar
+      - name: member_since
+        description: "When the member joined."
+        data_type: timestamp(6)
+      - name: birth_date
+        description: "Date of birth."
+        data_type: date
+        config:
+          tags: [confidential]
+
+  - name: dim_product
+    description: >
+      One row per product: medical IDs, membership plans, services and accessories.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+        cube:
+          title: Products
+          primary_key: product_id
+          label: product_name
+          measures:
+            - {name: products, type: count, title: Products}
+          hierarchies:
+            - {name: range, title: Range, levels: [family, category, product_id]}
+    columns:
+      - name: product_id
+        description: "Product identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: product_name
+        description: "Product name."
+        data_type: varchar
+      - name: family
+        description: "Medical IDs, Memberships, Services or Accessories."
+        data_type: varchar
+      - name: category
+        description: "Kind of product, such as Bracelet or Annual plan."
+        data_type: varchar
+      - name: material
+        description: "Material, for jewellery."
+        data_type: varchar
+      - name: product_code
+        description: "Stock-keeping code."
+        data_type: varchar
+      - name: list_price
+        description: "Current list price, US dollars."
+        data_type: decimal(18,2)
+
+  - name: dim_campaign
+    description: >
+      One row per marketing, retention or fundraising campaign.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+        cube:
+          title: Campaigns
+          primary_key: campaign_id
+          label: campaign_name
+          measures:
+            - {name: campaigns, type: count, title: Campaigns}
+            - {name: budget, type: sum, sql: budgeted_cost, title: Budget, format: number_0}
+            - {name: spend, type: sum, sql: actual_cost, title: Spend, format: number_0}
+          hierarchies:
+            - {name: marketing, title: Marketing, levels: [channel_group, campaign_type, campaign_id]}
+            - {name: goal, title: Goal, levels: [goal, campaign_type, campaign_id]}
+    columns:
+      - name: campaign_id
+        description: "Campaign identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: campaign_name
+        description: "Campaign name."
+        data_type: varchar
+      - name: channel_group
+        description: "Digital, Offline or Partner."
+        data_type: varchar
+      - name: campaign_type
+        description: "Email, Direct Mail, Paid Social, Paid Search, Webinar, Partners or Referral Program."
+        data_type: varchar
+      - name: goal
+        description: "Acquisition, Retention, Fundraising or Awareness."
+        data_type: varchar
+      - name: status
+        description: "Planned, In Progress or Completed."
+        data_type: varchar
+      - name: start_date
+        description: "First day."
+        data_type: date
+      - name: end_date
+        description: "Last day."
+        data_type: date
+      - name: budgeted_cost
+        description: "Budget, US dollars."
+        data_type: decimal(18,2)
+      - name: actual_cost
+        description: "Spent, US dollars."
+        data_type: decimal(18,2)
+
+  - name: fct_order_lines
+    description: >
+      One row per product on an order: what members bought, when, through which channel and campaign. Revenue reporting starts here.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+        cube:
+          title: Sales
+          primary_key: order_line_id
+          measures:
+            - {name: revenue, type: sum, sql: net_amount, title: Revenue, format: number_2}
+            - {name: orders, type: count_distinct, sql: order_id, title: Orders}
+            - {name: units, type: sum, sql: quantity, title: Units}
+            - {name: buyers, type: count_distinct, sql: member_id, title: Buyers}
+            - {name: discounts, type: sum, sql: discount_amount, title: Discounts given, format: number_2}
+            - {name: average_price, type: avg, sql: unit_price, title: Average price, format: number_2}
+            - {name: returned_units, type: sum, sql: returned_quantity, title: Units returned}
+            - {name: refunds, type: sum, sql: refunded_amount, title: Refunds, format: number_2}
+            - {name: cost_of_goods, type: sum, sql: cost_amount, title: Cost of goods, format: number_2}
+            - {name: promotional_lines, type: sum, sql: promotional, title: Free promotional items}
+          joins:
+            - {to: dim_member, relationship: many_to_one, column: member_id}
+            - {to: dim_product, relationship: many_to_one, column: product_id}
+            - {to: dim_campaign, relationship: many_to_one, column: campaign_id}
+          hierarchies:
+            - {name: range, title: Range, levels: [dim_product.family, dim_product.category, product_id]}
+            - {name: returns, title: Returns, levels: [return_type, return_reason, dim_product.category]}
+            - {name: geography, title: Geography, levels: [dim_member.region, dim_member.state, dim_member.city, member_id]}
+            - {name: marketing, title: Marketing, levels: [dim_campaign.channel_group, dim_campaign.campaign_type, campaign_id]}
+            - {name: members, title: Members, levels: [dim_member.segment, dim_member.age_band]}
+            - {name: condition, title: Condition, levels: [dim_member.primary_condition, member_id]}
+    columns:
+      - name: order_line_id
+        description: "Order line identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: order_id
+        description: "The order."
+        data_type: varchar
+      - name: member_id
+        description: "The member who ordered."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_member')", field: member_id}
+              # Facts keep rows whose member was rejected in staging; worth knowing,
+              # not worth stopping the build for.
+              config: {severity: warn}
+      - name: product_id
+        description: "The product."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_product')", field: product_id}
+              # Facts keep rows whose member was rejected in staging; worth knowing,
+              # not worth stopping the build for.
+              config: {severity: warn}
+      - name: campaign_id
+        description: "The campaign credited with the order, if any."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_campaign')", field: campaign_id}
+              # Facts keep rows whose member was rejected in staging; worth knowing,
+              # not worth stopping the build for.
+              config: {severity: warn}
+      - name: ordered_at
+        description: "When the order was placed."
+        data_type: timestamp(6)
+      - name: order_type
+        description: "New Member, Renewal, Additional ID, Replacement or Reactivation."
+        data_type: varchar
+      - name: sales_channel
+        description: "Web, Phone, Pharmacy partner, Physician referral or Retail kiosk."
+        data_type: varchar
+      - name: quantity
+        description: "How many."
+        data_type: integer
+      - name: unit_price
+        description: "Price of one, before discount."
+        data_type: decimal(18,2)
+      - name: discount_pct
+        description: "Discount in percent."
+        data_type: decimal(5,2)
+      - name: list_amount
+        description: "Quantity times unit price."
+        data_type: decimal(18,2)
+      - name: discount_amount
+        description: "Discount given, US dollars."
+        data_type: decimal(18,2)
+      - name: net_amount
+        description: "Line total after discount, US dollars."
+        data_type: decimal(18,2)
+      - name: returned_quantity
+        description: "Units sent back, for a refund or a replacement."
+        data_type: integer
+      - name: return_type
+        description: "Return, Replacement or Refund; empty if the item was kept."
+        data_type: varchar
+      - name: return_reason
+        description: "Why it came back."
+        data_type: varchar
+      - name: refunded_amount
+        description: "Money given back, in US dollars."
+        data_type: decimal(18,2)
+      - name: cost_amount
+        description: "Cost of goods for the line, in US dollars; null for plans."
+        data_type: decimal(18,2)
+      - name: promotional
+        description: "1 for a zero-price promotional item, else 0."
+        data_type: integer
+
+  - name: fct_memberships
+    description: >
+      One row per annual membership term, with whether it was renewed. Renewal rate counts only terms that have come due.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+          glossary: ["Business.Membership"]
+        cube:
+          title: Memberships
+          primary_key: membership_id
+          measures:
+            - {name: terms, type: count, title: Terms}
+            - {name: members, type: count_distinct, sql: member_id, title: Members}
+            - {name: fees, type: sum, sql: annual_fee, title: Fees, format: number_2}
+            - {name: renewal_rate, type: avg, sql: renewed, title: Renewal rate, format: percent}
+          joins:
+            - {to: dim_member, relationship: many_to_one, column: member_id}
+            - {to: dim_partner, relationship: many_to_one, column: partner_id}
+          hierarchies:
+            - {name: plan, title: Plan, levels: [plan, status]}
+            - {name: term, title: Term, levels: [term_type, auto_renew]}
+            - {name: funding, title: Funding, levels: [funding_source, enrollment_channel, dim_partner.program]}
+            - {name: renewal, title: Renewal route, levels: [renewed_by, plan]}
+            - {name: geography, title: Geography, levels: [dim_member.region, dim_member.state, dim_member.city, member_id]}
+            - {name: members, title: Members, levels: [dim_member.segment, dim_member.age_band]}
+            - {name: condition, title: Condition, levels: [dim_member.primary_condition, member_id]}
+    columns:
+      - name: membership_id
+        description: "Membership term identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: member_id
+        description: "The member."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_member')", field: member_id}
+              # Facts keep rows whose member was rejected in staging; worth knowing,
+              # not worth stopping the build for.
+              config: {severity: warn}
+      - name: starts_on
+        description: "First day of the term."
+        data_type: date
+      - name: ends_on
+        description: "Day the term ends."
+        data_type: date
+      - name: plan
+        description: "Basic, Advantage or Advantage Plus."
+        data_type: varchar
+      - name: status
+        description: "Active, Renewed, Expired or Cancelled."
+        data_type: varchar
+      - name: auto_renew
+        description: "Yes if the term renews automatically."
+        data_type: varchar
+      - name: term_number
+        description: "1 for the member's first term, 2 for the next, and so on."
+        data_type: integer
+      - name: term_type
+        description: "First term or Later term."
+        data_type: varchar
+      - name: annual_fee
+        description: "Fee for the term, US dollars."
+        data_type: decimal(18,2)
+      - name: renewed
+        description: "1 if renewed, 0 if it lapsed or was cancelled, null while running."
+        data_type: integer
+      - name: cancellation_reason
+        description: "Why the member cancelled, for a cancelled term."
+        data_type: varchar
+      - name: cancelled_on
+        description: "When a cancelled term was cancelled."
+        data_type: date
+      - name: enrollment_channel
+        description: "Direct, or Partner when a partner organization enrolled the member."
+        data_type: varchar
+      - name: partner_id
+        description: "The enrolling partner organization, if any."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_partner')", field: partner_id}
+              config: {severity: warn}
+      - name: funding_source
+        description: "Who pays: Self-paid, Partner-funded, Sponsored or Free."
+        data_type: varchar
+      - name: renewed_by
+        description: "For a renewed term, how: Automatic, MSA-assisted, Member-initiated, Partner authorization or Sponsor renewal."
+        data_type: varchar
+
+  - name: fct_donations
+    description: >
+      One row per gift.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+          glossary: ["Business.Donation"]
+        cube:
+          title: Donations
+          primary_key: donation_id
+          measures:
+            - {name: raised, type: sum, sql: amount, title: Raised, format: number_2}
+            - {name: gifts, type: count, title: Gifts}
+            - {name: donors, type: count_distinct, sql: member_id, title: Donors}
+            - {name: average_gift, type: avg, sql: amount, title: Average gift, format: number_2}
+          joins:
+            - {to: dim_member, relationship: many_to_one, column: member_id}
+            - {to: dim_campaign, relationship: many_to_one, column: campaign_id}
+          hierarchies:
+            - {name: marketing, title: Marketing, levels: [dim_campaign.channel_group, dim_campaign.campaign_type, campaign_id]}
+            - {name: geography, title: Geography, levels: [dim_member.region, dim_member.state, dim_member.city, member_id]}
+            - {name: members, title: Members, levels: [dim_member.segment, dim_member.age_band]}
+    columns:
+      - name: donation_id
+        description: "Donation identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: member_id
+        description: "The member who gave."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_member')", field: member_id}
+              # Facts keep rows whose member was rejected in staging; worth knowing,
+              # not worth stopping the build for.
+              config: {severity: warn}
+      - name: campaign_id
+        description: "The appeal credited with the gift, if any."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_campaign')", field: campaign_id}
+              # Facts keep rows whose member was rejected in staging; worth knowing,
+              # not worth stopping the build for.
+              config: {severity: warn}
+      - name: donated_at
+        description: "When the gift was made."
+        data_type: timestamp(6)
+      - name: gift_type
+        description: "One-time, Monthly or Tribute."
+        data_type: varchar
+      - name: amount
+        description: "Gift, US dollars."
+        data_type: decimal(18,2)
+      - name: sales_channel
+        description: "Web, or Phone when added to a phone order."
+        data_type: varchar
+
+  - name: fct_cases
+    description: >
+      One row per member service case, emergency calls to the 24/7 line included.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+        cube:
+          title: Service cases
+          primary_key: case_id
+          measures:
+            - {name: cases, type: count, title: Cases}
+            - {name: members, type: count_distinct, sql: member_id, title: Members}
+            - {name: average_hours_to_close, type: avg, sql: hours_to_close, title: Hours to close, format: number_1}
+            - {name: escalation_rate, type: avg, sql: escalated, title: Escalated, format: percent}
+            - {name: satisfaction, type: avg, sql: csat_score, title: Satisfaction (1-5), format: number_2}
+            - {name: average_answer_seconds, type: avg, sql: answer_seconds, title: Seconds to answer, format: number_1}
+            - {name: abandonment_rate, type: avg, sql: abandoned, title: Abandoned, format: percent}
+            - {name: first_contact_resolution, type: avg, sql: resolved_first_contact, title: Resolved first contact, format: percent}
+            - {name: average_handle_minutes, type: avg, sql: handle_minutes, title: Handle minutes, format: number_1}
+            - {name: average_qa_score, type: avg, sql: qa_score, title: QA score, format: number_1}
+            - {name: donation_asks, type: sum, sql: donation_solicited, title: Donation asks}
+          joins:
+            - {to: dim_member, relationship: many_to_one, column: member_id}
+          hierarchies:
+            - {name: case, title: Case, levels: [case_type, priority]}
+            - {name: direction, title: Direction, levels: [direction, origin, case_type]}
+            - {name: geography, title: Geography, levels: [dim_member.region, dim_member.state, dim_member.city, member_id]}
+            - {name: members, title: Members, levels: [dim_member.segment, dim_member.age_band]}
+            - {name: condition, title: Condition, levels: [dim_member.primary_condition, member_id]}
+    columns:
+      - name: case_id
+        description: "Case identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: member_id
+        description: "The member."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_member')", field: member_id}
+              # Facts keep rows whose member was rejected in staging; worth knowing,
+              # not worth stopping the build for.
+              config: {severity: warn}
+      - name: membership_id
+        description: "The membership term a renewal call was about, if any."
+        data_type: varchar
+      - name: opened_at
+        description: "When the case was opened."
+        data_type: timestamp(6)
+      - name: closed_at
+        description: "When it was closed; null while open."
+        data_type: timestamp(6)
+      - name: case_type
+        description: "What the case is about, such as Emergency call or Billing question."
+        data_type: varchar
+      - name: origin
+        description: "Phone, Web, Email or Chat."
+        data_type: varchar
+      - name: priority
+        description: "Critical, High, Medium or Low."
+        data_type: varchar
+      - name: status
+        description: "New, Working, Escalated or Closed."
+        data_type: varchar
+      - name: escalated
+        description: "1 if escalated, else 0."
+        data_type: integer
+      - name: hours_to_close
+        description: "Hours from opening to closing; null while open."
+        data_type: double
+      - name: csat_score
+        description: "Satisfaction from 1 to 5, when the member answered."
+        data_type: integer
+      - name: direction
+        description: "Inbound, or Outbound for calls the agents make."
+        data_type: varchar
+      - name: abandoned
+        description: "1 if the caller hung up before a person answered, else 0."
+        data_type: integer
+      - name: answer_seconds
+        description: "Seconds the caller waited for a person."
+        data_type: integer
+      - name: handle_minutes
+        description: "Talk, hold and after-call work, in minutes."
+        data_type: double
+      - name: resolved_first_contact
+        description: "1 if resolved on first contact, 0 if not, null where it does not apply."
+        data_type: integer
+      - name: qa_score
+        description: "Quality assurance score out of 100, for a sampled contact."
+        data_type: integer
+      - name: info_handoff_seconds
+        description: "Emergency calls: seconds until verified member information reached the responder."
+        data_type: integer
+      - name: qa_reviewed
+        description: "Emergency calls: 1 if the incident was reviewed."
+        data_type: integer
+      - name: critical_defect
+        description: "Emergency calls: 1 if the review found a critical defect."
+        data_type: integer
+      - name: solicitation_eligible
+        description: "1 for a call where asking for a donation is appropriate."
+        data_type: integer
+      - name: donation_solicited
+        description: "1 if the agent asked for a donation."
+        data_type: integer
+
+  - name: fct_campaign_responses
+    description: >
+      One row per member on a campaign's list, with whether they responded.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+        cube:
+          title: Campaign responses
+          primary_key: campaign_member_id
+          measures:
+            - {name: reached, type: count, title: Reached}
+            - {name: responses, type: sum, sql: responded, title: Responses}
+            - {name: response_rate, type: avg, sql: responded, title: Response rate, format: percent}
+          joins:
+            - {to: dim_member, relationship: many_to_one, column: member_id}
+            - {to: dim_campaign, relationship: many_to_one, column: campaign_id}
+          hierarchies:
+            - {name: marketing, title: Marketing, levels: [dim_campaign.channel_group, dim_campaign.campaign_type, campaign_id]}
+            - {name: goal, title: Goal, levels: [dim_campaign.goal, dim_campaign.campaign_type, campaign_id]}
+            - {name: geography, title: Geography, levels: [dim_member.region, dim_member.state, dim_member.city, member_id]}
+            - {name: members, title: Members, levels: [dim_member.segment, dim_member.age_band]}
+    columns:
+      - name: campaign_member_id
+        description: "Campaign member identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: campaign_id
+        description: "The campaign."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_campaign')", field: campaign_id}
+              # Facts keep rows whose member was rejected in staging; worth knowing,
+              # not worth stopping the build for.
+              config: {severity: warn}
+      - name: member_id
+        description: "The member; null if not a known member."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_member')", field: member_id}
+              # Facts keep rows whose member was rejected in staging; worth knowing,
+              # not worth stopping the build for.
+              config: {severity: warn}
+      - name: added_at
+        description: "When the member was added to the list."
+        data_type: timestamp(6)
+      - name: status
+        description: "Sent, Opened, Clicked or Responded."
+        data_type: varchar
+      - name: responded
+        description: "1 if they responded, else 0."
+        data_type: integer
+      - name: responded_on
+        description: "When they first responded."
+        data_type: date
+
+  - name: dim_partner
+    description: >
+      One row per partner organization: Regional Centers, county CLTS programs, LEAP law enforcement sponsors and affiliates, and prospects that never signed.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+        cube:
+          title: Partners
+          primary_key: partner_id
+          label: partner_name
+          measures:
+            - {name: partners, type: count, title: Organizations}
+          hierarchies:
+            - {name: program, title: Program, levels: [program, partner_type, partner_id]}
+            - {name: geography, title: Geography, levels: [region, state, partner_id]}
+    columns:
+      - name: partner_id
+        description: "Partner identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: partner_name
+        description: "Organization name."
+        data_type: varchar
+      - name: program
+        description: "Regional Center, CLTS, LEAP or Affiliate."
+        data_type: varchar
+      - name: partner_type
+        description: "The kind of organization."
+        data_type: varchar
+      - name: region
+        description: "US Census region."
+        data_type: varchar
+      - name: state
+        description: "US state."
+        data_type: varchar
+      - name: city
+        description: "City."
+        data_type: varchar
+      - name: signed_on
+        description: "When it signed; null if it never did."
+        data_type: date
+
+  - name: fct_member_orders
+    description: >
+      One row per order: the basket (product only, plan only or mixed) and how it was fulfilled: promised, shipped, delivered, held for engraving review.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+          glossary: ["Business.Order"]
+        cube:
+          title: Orders and fulfilment
+          primary_key: order_id
+          measures:
+            - {name: orders, type: count, title: Orders}
+            - {name: revenue, type: sum, sql: amount, title: Revenue, format: number_2}
+            - {name: product_sales, type: sum, sql: product_amount, title: Product sales, format: number_2}
+            - {name: average_order_value, type: avg, sql: amount, title: Average order, format: number_2}
+            - {name: otif_rate, type: avg, sql: on_time_in_full, title: On time in full, format: percent}
+            - {name: engraving_hold_rate, type: avg, sql: engraving_held, title: Held for engraving review, format: percent}
+            - {name: average_days_to_ship, type: avg, sql: days_to_ship, title: Days to ship, format: number_1}
+          joins:
+            - {to: dim_member, relationship: many_to_one, column: member_id}
+            - {to: dim_campaign, relationship: many_to_one, column: campaign_id}
+          hierarchies:
+            - {name: basket, title: Basket, levels: [basket, order_type]}
+            - {name: channel, title: Channel, levels: [sales_channel, order_type]}
+            - {name: geography, title: Geography, levels: [dim_member.region, dim_member.state, dim_member.city, member_id]}
+            - {name: engraving, title: Engraving review, levels: [engraving_review_reason, sales_channel]}
+    columns:
+      - name: order_id
+        description: "Order identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: member_id
+        description: "Who ordered."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_member')", field: member_id}
+              config: {severity: warn}
+      - name: campaign_id
+        description: "The campaign credited, if any."
+        data_type: varchar
+      - name: ordered_at
+        description: "When the order was placed."
+        data_type: timestamp(6)
+      - name: order_type
+        description: "New Member, Product Only, Renewal, Additional ID, Replacement or Reactivation."
+        data_type: varchar
+      - name: sales_channel
+        description: "Where the order was taken."
+        data_type: varchar
+      - name: basket
+        description: "Mixed (an ID and a plan), Plan only, Product only or Services only."
+        data_type: varchar
+      - name: amount
+        description: "Order total after discounts, in US dollars."
+        data_type: decimal(18,2)
+      - name: product_amount
+        description: "Medical IDs and accessories only, after discounts."
+        data_type: decimal(18,2)
+      - name: product_units
+        description: "Medical IDs and accessories ordered."
+        data_type: integer
+      - name: promised_on
+        description: "The delivery date promised."
+        data_type: date
+      - name: shipped_on
+        description: "When it shipped."
+        data_type: date
+      - name: delivered_on
+        description: "When it was delivered."
+        data_type: date
+      - name: on_time_in_full
+        description: "1 if delivered in full by the promised date, 0 if not, null if not yet due or nothing to ship."
+        data_type: integer
+      - name: engraving_held
+        description: "1 if held for engraving review, 0 if not, null for an order without an ID."
+        data_type: integer
+      - name: engraving_review_reason
+        description: "Why it was held."
+        data_type: varchar
+      - name: days_to_ship
+        description: "Days from order to shipment."
+        data_type: integer
+
+  - name: fct_payment_attempts
+    description: >
+      One row per renewal payment attempt: first attempts, automatic retries and payments taken by member service agents.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+          glossary: ["Business.Membership"]
+        cube:
+          title: Renewal payments
+          primary_key: payment_attempt_id
+          measures:
+            - {name: attempts, type: count, title: Attempts}
+            - {name: obligations, type: count_distinct, sql: membership_id, title: Renewals due}
+            - {name: approval_rate, type: avg, sql: approved, title: Approved, format: percent}
+            - {name: amount_asked, type: sum, sql: amount, title: Amount asked, format: number_2}
+          joins:
+            - {to: dim_member, relationship: many_to_one, column: member_id}
+          hierarchies:
+            - {name: attempt, title: Attempt, levels: [attempt_kind, route, payment_method]}
+            - {name: outcome, title: Outcome, levels: [result, decline_reason]}
+            - {name: geography, title: Geography, levels: [dim_member.region, dim_member.state, member_id]}
+    columns:
+      - name: payment_attempt_id
+        description: "Attempt identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: membership_id
+        description: "The term that came due: the renewal obligation."
+        data_type: varchar
+      - name: member_id
+        description: "Who is paying."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_member')", field: member_id}
+              config: {severity: warn}
+      - name: attempted_at
+        description: "When the payment was tried."
+        data_type: timestamp(6)
+      - name: attempt_number
+        description: "1 for the first attempt, then 2, 3 and so on."
+        data_type: integer
+      - name: attempt_kind
+        description: "First attempt or Retry."
+        data_type: varchar
+      - name: route
+        description: "Automatic, Automatic retry, MSA-assisted or Member-initiated."
+        data_type: varchar
+      - name: payment_method
+        description: "Card, ACH or PayPal."
+        data_type: varchar
+      - name: result
+        description: "Approved or Declined."
+        data_type: varchar
+      - name: approved
+        description: "1 if approved, else 0."
+        data_type: integer
+      - name: decline_reason
+        description: "Why it was declined."
+        data_type: varchar
+      - name: amount
+        description: "Amount asked, in US dollars."
+        data_type: decimal(18,2)
+
+  - name: fct_partner_opportunities
+    description: >
+      One row per partnership opportunity: organizations pitched, from qualification to a signed contract or a loss.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+        cube:
+          title: Partner pipeline
+          primary_key: opportunity_id
+          measures:
+            - {name: opportunities, type: count, title: Opportunities}
+            - {name: win_rate, type: avg, sql: won, title: Win rate, format: percent}
+            - {name: total_contract_value, type: sum, sql: contract_value, title: Contract value, format: number_2}
+          joins:
+            - {to: dim_partner, relationship: many_to_one, column: partner_id}
+          hierarchies:
+            - {name: program, title: Program, levels: [dim_partner.program, dim_partner.partner_type, partner_id]}
+            - {name: stage, title: Stage, levels: [stage, lead_source]}
+    columns:
+      - name: opportunity_id
+        description: "Opportunity identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: partner_id
+        description: "The organization pitched."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_partner')", field: partner_id}
+              config: {severity: warn}
+      - name: qualified_at
+        description: "When the lead was qualified."
+        data_type: timestamp(6)
+      - name: closes_on
+        description: "When it closed, or is expected to."
+        data_type: date
+      - name: stage
+        description: "Proposal, Negotiation, Closed Won or Closed Lost."
+        data_type: varchar
+      - name: won
+        description: "1 won, 0 lost, null while open."
+        data_type: integer
+      - name: contract_value
+        description: "Annual contract value, in US dollars."
+        data_type: decimal(18,2)
+      - name: lead_source
+        description: "Conference, Referral or Outbound."
+        data_type: varchar
+
+  - name: fct_planned_gift_referrals
+    description: >
+      One row per legacy or bequest gift a member mentioned, referred to the philanthropy team.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+          glossary: ["Business.Donation"]
+        cube:
+          title: Planned gift referrals
+          primary_key: referral_id
+          measures:
+            - {name: referrals, type: count, title: Referrals}
+          joins:
+            - {to: dim_member, relationship: many_to_one, column: member_id}
+          hierarchies:
+            - {name: source, title: Source, levels: [source, gift_type]}
+            - {name: geography, title: Geography, levels: [dim_member.region, dim_member.state, member_id]}
+    columns:
+      - name: referral_id
+        description: "Referral identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: member_id
+        description: "The member."
+        data_type: varchar
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('dim_member')", field: member_id}
+              config: {severity: warn}
+      - name: referred_at
+        description: "When it was referred."
+        data_type: timestamp(6)
+      - name: gift_type
+        description: "Bequest or Beneficiary designation."
+        data_type: varchar
+      - name: source
+        description: "Member service call, Mailing, Event or Website."
+        data_type: varchar

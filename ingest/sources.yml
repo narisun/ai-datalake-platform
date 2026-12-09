@@ -39,3 +39,78 @@ sources:
     format: parquet
     mode: replace
     required_columns: [product_id]
+
+  # Salesforce CRM: one Data Export CSV per object, each a full snapshot. Field names
+  # are Salesforce's, normalised (FirstName -> firstname, Plan__c -> plan_c,
+  # RecordType.Name -> recordtype_name).
+  - name: sf_account
+    landing_prefix: salesforce/Account/
+    pattern: "Account_*.csv"
+    table: raw.sf_account
+    format: csv
+    mode: replace
+    required_columns: [id, firstname, lastname, personemail, personcontactid, billingstate, createddate]
+
+  - name: sf_product
+    landing_prefix: salesforce/Product2/
+    pattern: "Product2_*.csv"
+    table: raw.sf_product
+    format: csv
+    mode: replace
+    required_columns: [id, name, productcode, family]
+
+  - name: sf_campaign
+    landing_prefix: salesforce/Campaign/
+    pattern: "Campaign_*.csv"
+    table: raw.sf_campaign
+    format: csv
+    mode: replace
+    required_columns: [id, name, type, startdate, enddate]
+
+  - name: sf_opportunity
+    landing_prefix: salesforce/Opportunity/
+    pattern: "Opportunity_*.csv"
+    table: raw.sf_opportunity
+    format: csv
+    mode: replace
+    required_columns: [id, accountid, recordtype_name, stagename, iswon, closedate, amount, createddate]
+
+  - name: sf_opportunity_line_item
+    landing_prefix: salesforce/OpportunityLineItem/
+    pattern: "OpportunityLineItem_*.csv"
+    table: raw.sf_opportunity_line_item
+    format: csv
+    mode: replace
+    required_columns: [id, opportunityid, product2id, quantity, unitprice, totalprice]
+
+  - name: sf_membership
+    landing_prefix: salesforce/Membership__c/
+    pattern: "Membership__c_*.csv"
+    table: raw.sf_membership
+    format: csv
+    mode: replace
+    required_columns: [id, account_c, plan_c, start_date_c, end_date_c, annual_fee_c, status_c]
+
+  - name: sf_case
+    landing_prefix: salesforce/Case/
+    pattern: "Case_*.csv"
+    table: raw.sf_case
+    format: csv
+    mode: replace
+    required_columns: [id, accountid, type, origin, priority, status, createddate]
+
+  - name: sf_campaign_member
+    landing_prefix: salesforce/CampaignMember/
+    pattern: "CampaignMember_*.csv"
+    table: raw.sf_campaign_member
+    format: csv
+    mode: replace
+    required_columns: [id, campaignid, contactid, status, hasresponded, createddate]
+
+  - name: sf_payment_attempt
+    landing_prefix: salesforce/Payment_Attempt__c/
+    pattern: "Payment_Attempt__c_*.csv"
+    table: raw.sf_payment_attempt
+    format: csv
+    mode: replace
+    required_columns: [id, membership_c, account_c, attempt_number_c, attempt_date_c, result_c]

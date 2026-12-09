@@ -77,14 +77,24 @@ async def test_insert_with_no_rows_sends_nothing() -> None:
 
 async def test_large_loads_are_split_into_batches_with_continuous_row_numbers() -> None:
     writer = RecordingWriter()
-    rows = [(str(n),) for n in range(2500)]
+    rows = [(str(n),) for n in range(25_000)]
 
     await writer.insert("raw", "t", ["a"], rows, "f.csv", "run-1", LOADED_AT)
 
     assert len(writer.sql) == 3
     assert "'0', 'f.csv', 1," in writer.sql[0]
-    assert "'1000', 'f.csv', 1001," in writer.sql[1]
-    assert "'2499', 'f.csv', 2500," in writer.sql[2]
+    assert "'10000', 'f.csv', 10001," in writer.sql[1]
+    assert "'24999', 'f.csv', 25000," in writer.sql[2]
+
+
+async def test_batches_stay_under_trinos_query_length_limit() -> None:
+    writer = RecordingWriter()
+    rows = [("x" * 500,) for _ in range(5000)]
+
+    await writer.insert("raw", "t", ["a"], rows, "f.csv", "run-1", LOADED_AT)
+
+    assert len(writer.sql) > 1
+    assert all(len(sql) < 1_000_000 for sql in writer.sql)
 
 
 async def test_delete_and_truncate() -> None:

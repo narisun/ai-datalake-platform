@@ -6,6 +6,7 @@ Pages:
     /cube/{cube}/rows?cut=    the rows behind a view (drill-through)
     /entity/{cube}/{key}      one member, such as a customer, and the facts about it
     /role                     choose a role (dev only, until Entra sign-in)
+    /kpi...                   KPI monitoring (see datalake.explore.kpi)
 
 Everything is queried through Cube as the viewer's role, so Trino's rules apply.
 """
@@ -16,6 +17,7 @@ Everything is queried through Cube as the viewer's role, so Trino's rules apply.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -25,8 +27,10 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from datalake.explore import kpi
 from datalake.explore.cube_client import CubeClient, CubeError
 from datalake.explore.navigation import (
+    TIME_LEVELS,
     CubeInfo,
     Cut,
     NavigationError,
@@ -35,6 +39,7 @@ from datalake.explore.navigation import (
     format_measure,
     grouped_query,
     parse_view,
+    row_name,
     row_value,
     rows_query,
 )
@@ -60,6 +65,8 @@ def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
 
     def problem(request: Request, role: str, message: str, status: int = 400) -> HTMLResponse:
         return page(request, "problem.html", role, status=status, message=message)
+
+    kpi.register(app, client, role_of, page, problem)
 
     async def cubes_for(role: str) -> dict[str, CubeInfo]:
         return cubes_from_meta(await client.meta(role))
@@ -121,6 +128,7 @@ def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
             table.append(
                 {
                     "value": value,
+                    "name": row_name(row, view, cube) if view.by else "",
                     "drill": below.url() if below else "",
                     "entity": _entity_url(member.links_to, value)
                     if member and member.links_to
@@ -161,7 +169,7 @@ def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
             return problem(request, role, str(exc))
         except CubeError as exc:
             return problem(request, role, str(exc), 502)
-        columns = list(cube.dimensions.values())
+        columns = list(cube.own_dimensions().values())
         table = [
             [
                 {
@@ -196,29 +204,32 @@ def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
             if name not in cubes or not cubes[name].primary_key:
                 return problem(request, role, f"there is no cube {name!r} you may see", 404)
             cube = cubes[name]
-            found = await client.load(
-                role,
-                {
-                    "dimensions": [f"{name}.{d}" for d in cube.dimensions],
-                    "filters": [
-                        {
-                            "member": f"{name}.{cube.primary_key}",
-                            "operator": "equals",
-                            "values": [key],
-                        }
-                    ],
-                    "ungrouped": True,
-                    "limit": 1,
-                },
-            )
-            related = []
-            for other in sorted(cubes.values(), key=lambda c: c.title):
-                for dimension in other.dimensions.values():
-                    if dimension.links_to != name or (
-                        other.name == name and dimension.name == cube.primary_key
-                    ):
-                        continue
-                    totals = await client.load(
+            links = [
+                (other, dimension)
+                for other in sorted(cubes.values(), key=lambda c: c.title)
+                for dimension in other.own_dimensions().values()
+                if dimension.links_to == name
+                and not (other.name == name and dimension.name == cube.primary_key)
+            ]
+            # The entity and each related fact's totals are independent: ask at once.
+            found, *all_totals = await asyncio.gather(
+                client.load(
+                    role,
+                    {
+                        "dimensions": [f"{name}.{d}" for d in cube.own_dimensions()],
+                        "filters": [
+                            {
+                                "member": f"{name}.{cube.primary_key}",
+                                "operator": "equals",
+                                "values": [key],
+                            }
+                        ],
+                        "ungrouped": True,
+                        "limit": 1,
+                    },
+                ),
+                *(
+                    client.load(
                         role,
                         {
                             "measures": [f"{other.name}.{m}" for m in other.measures],
@@ -231,25 +242,25 @@ def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
                             ],
                         },
                     )
-                    base = View(other.name, cuts=(Cut(dimension.name, key),))
-                    related.append(
-                        {
-                            "cube": other,
-                            "via": dimension,
-                            "totals": [
-                                (
-                                    m.title,
-                                    format_measure(
-                                        (totals[0] if totals else {}).get(f"{other.name}.{m.name}"),
-                                        m,
-                                    ),
-                                )
-                                for m in other.measures.values()
-                            ],
-                            "explore": replace(base, by=other.default_by()).url(),
-                            "rows": base.rows_url(),
-                        }
-                    )
+                    for other, dimension in links
+                ),
+            )
+            related = []
+            for (other, dimension), totals in zip(links, all_totals, strict=True):
+                base = View(other.name, cuts=(Cut(dimension.name, key),))
+                first = totals[0] if totals else {}
+                related.append(
+                    {
+                        "cube": other,
+                        "via": dimension,
+                        "totals": [
+                            (m.title, format_measure(first.get(f"{other.name}.{m.name}"), m))
+                            for m in other.measures.values()
+                        ],
+                        "explore": replace(base, by=other.default_by()).url(),
+                        "rows": base.rows_url(),
+                    }
+                )
         except CubeError as exc:
             return problem(request, role, str(exc), 502)
         if not found:
@@ -261,10 +272,18 @@ def create_app(client: CubeClient, roles: Sequence[str]) -> FastAPI:
                 if found[0].get(f"{name}.{d.name}") is None
                 else str(found[0][f"{name}.{d.name}"]),
             )
-            for d in cube.dimensions.values()
+            for d in cube.own_dimensions().values()
         ]
+        named = found[0].get(f"{name}.{cube.label}") if cube.label else None
         return page(
-            request, "entity.html", role, cube=cube, key=key, attributes=attributes, related=related
+            request,
+            "entity.html",
+            role,
+            cube=cube,
+            key=key,
+            heading=str(named) if named else f"{cube.title} {key}",
+            attributes=attributes,
+            related=related,
         )
 
     return app
@@ -284,24 +303,25 @@ def _by_title(view: View, cube: CubeInfo) -> str:
     return f"{title} ({granularity})" if granularity else title
 
 
-def _regroup_links(view: View, cube: CubeInfo) -> list[tuple[str, str, bool]]:
-    """Other ways to group the same cut: (label, url, is_current)."""
-    options: list[str] = []
+def _regroup_links(view: View, cube: CubeInfo) -> list[tuple[str, list[tuple[str, str, bool]]]]:
+    """Other ways to group the same cut, by the cube they come from:
+    [(group title, [(label, url, is_current)])]."""
+    groups: dict[str, list[str]] = {}
     if cube.time_dimension:
-        options += [
-            f"{cube.time_dimension}:{level}" for level in ("year", "quarter", "month", "day")
-        ]
-    options += [
-        d.name
-        for d in cube.dimensions.values()
-        if d.type != "time" and d.name != cube.primary_key and d.type != "number"
-    ]
-    links = []
-    for option in options:
-        dimension, _, granularity = option.partition(":")
-        label = granularity if granularity else cube.dimensions[dimension].title
-        links.append((label, replace(view, by=option).url(), option == view.by))
-    return links
+        groups["When"] = [f"{cube.time_dimension}:{level}" for level in TIME_LEVELS]
+    for key, d in cube.dimensions.items():
+        if d.type in ("time", "number") or key == cube.primary_key:
+            continue
+        groups.setdefault(d.cube or cube.title, []).append(key)
+    result: list[tuple[str, list[tuple[str, str, bool]]]] = []
+    for group, options in groups.items():
+        links: list[tuple[str, str, bool]] = []
+        for option in options:
+            dimension, _, granularity = option.partition(":")
+            label = granularity or cube.dimensions[dimension].title
+            links.append((label, replace(view, by=option).url(), option == view.by))
+        result.append((cube.joined.get(group, group), links))
+    return result
 
 
 def _measure_links(view: View, cube: CubeInfo) -> list[tuple[str, str, bool]]:

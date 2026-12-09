@@ -55,6 +55,11 @@ def apply_migrations(database_url: str) -> list[int]:
     return applied
 
 
+# The first key of every advisory lock the control store takes ("dl"), so they cannot
+# collide with another application's locks on the same database.
+_LOCK_NAMESPACE = 0x646C
+
+
 class PostgresControlStore:
     """Each method is one statement on an autocommit connection, so it is atomic."""
 
@@ -67,6 +72,18 @@ class PostgresControlStore:
 
     def close(self) -> None:
         self._connection.close()
+
+    # Exclusive runs: session-level advisory locks. Postgres drops them when the
+    # connection closes, so a run that crashes never leaves one behind.
+
+    def try_lock_process(self, process_id: int) -> bool:
+        row = self._connection.execute(
+            "select pg_try_advisory_lock(%s, %s)", (_LOCK_NAMESPACE, process_id)
+        ).fetchone()
+        return bool(row and row[0])
+
+    def unlock_process(self, process_id: int) -> None:
+        self._connection.execute("select pg_advisory_unlock(%s, %s)", (_LOCK_NAMESPACE, process_id))
 
     # Processes
 

@@ -1,0 +1,630 @@
+version: 2
+
+# The membership business (Salesforce CRM), one agreed version of each entity.
+
+models:
+  - name: member
+    description: >
+      A person with a membership, past or present, or who bought an ID without one: who they are, where they live and the condition their medical ID is for. Valid rows only. Name, contact details, birth date and postal code are personal data; the condition is health data.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+          glossary: ["Business.Member"]
+    columns:
+      - name: member_id
+        description: "Member identifier (the Salesforce person account id)."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: contact_id
+        description: "The account's person contact id, used by campaign lists."
+        data_type: varchar
+      - name: full_name
+        description: "Member's full name."
+        data_type: varchar
+        config:
+          tags: [confidential]
+      - name: email
+        description: "Member's email address, lower-cased."
+        data_type: varchar
+        config:
+          tags: [confidential]
+      - name: phone
+        description: "Member's mobile phone number."
+        data_type: varchar
+        config:
+          tags: [confidential]
+      - name: birth_date
+        description: "Member's date of birth."
+        data_type: date
+        config:
+          tags: [confidential]
+      - name: gender
+        description: "Gender as the member gave it."
+        data_type: varchar
+      - name: city
+        description: "City of the billing address."
+        data_type: varchar
+      - name: state
+        description: "US state of the billing address, as a two-letter code."
+        data_type: varchar
+      - name: region
+        description: "US Census region of the state: Northeast, Midwest, South or West."
+        data_type: varchar
+      - name: postal_code
+        description: "ZIP code of the billing address."
+        data_type: varchar
+        config:
+          tags: [confidential]
+      - name: segment
+        description: "Member segment: Senior, Adult, Child or Memory care."
+        data_type: varchar
+      - name: primary_condition
+        description: "The main condition the member's ID is engraved for. Health data."
+        data_type: varchar
+        config:
+          tags: [restricted]
+      - name: preferred_channel
+        description: "How the member first came to us, and prefers to buy."
+        data_type: varchar
+      - name: member_since
+        description: "When the member's account was created: when they joined."
+        data_type: timestamp(6)
+
+  - name: product
+    description: >
+      Something the organisation sells: medical IDs, membership plans, services and accessories.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: product_id
+        description: "Product identifier (Product2 id)."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: product_name
+        description: "Product name."
+        data_type: varchar
+      - name: product_code
+        description: "Stock-keeping code."
+        data_type: varchar
+      - name: family
+        description: "Product family: Medical IDs, Memberships, Services or Accessories."
+        data_type: varchar
+      - name: category
+        description: "Kind of product within its family, such as Bracelet or Annual plan."
+        data_type: varchar
+      - name: material
+        description: "Material, for jewellery."
+        data_type: varchar
+      - name: list_price
+        description: "Current list price in US dollars."
+        data_type: decimal(18,2)
+      - name: standard_cost
+        description: "Unit cost of goods, in US dollars; null for plans."
+        data_type: decimal(18,2)
+      - name: is_active
+        description: "Whether the product is on sale."
+        data_type: boolean
+
+  - name: campaign
+    description: >
+      A marketing, retention or fundraising campaign.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: campaign_id
+        description: "Campaign identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: campaign_name
+        description: "Campaign name, starting with its year."
+        data_type: varchar
+      - name: campaign_type
+        description: "Salesforce campaign type, such as Email or Direct Mail."
+        data_type: varchar
+      - name: channel_group
+        description: "Digital, Offline or Partner."
+        data_type: varchar
+      - name: goal
+        description: "Acquisition, Retention, Fundraising or Awareness."
+        data_type: varchar
+      - name: status
+        description: "Planned, In Progress or Completed."
+        data_type: varchar
+      - name: start_date
+        description: "First day of the campaign."
+        data_type: date
+      - name: end_date
+        description: "Last day of the campaign."
+        data_type: date
+      - name: budgeted_cost
+        description: "Budget in US dollars."
+        data_type: decimal(18,2)
+      - name: actual_cost
+        description: "Spent so far in US dollars."
+        data_type: decimal(18,2)
+
+  - name: member_order
+    description: >
+      A member's order: a won Salesforce Opportunity of record type Order.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+          glossary: ["Business.Order"]
+    columns:
+      - name: order_id
+        description: "Order identifier (Opportunity id)."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: member_id
+        description: "Member who ordered."
+        data_type: varchar
+      - name: order_type
+        description: "New Member, Product Only, Renewal, Additional ID, Replacement or Reactivation."
+        data_type: varchar
+      - name: sales_channel
+        description: "Where the order was taken: Web, Phone, Pharmacy partner, Physician referral or Retail kiosk."
+        data_type: varchar
+      - name: campaign_id
+        description: "The campaign credited with the order, if any."
+        data_type: varchar
+      - name: ordered_at
+        description: "When the order was placed, in UTC."
+        data_type: timestamp(6)
+      - name: amount
+        description: "Order total after discounts, in US dollars."
+        data_type: decimal(18,2)
+      - name: promised_on
+        description: "The delivery date promised; null for an order with nothing to ship."
+        data_type: date
+      - name: shipped_on
+        description: "When the order left the warehouse."
+        data_type: date
+      - name: delivered_on
+        description: "When the carrier delivered it."
+        data_type: date
+      - name: is_backordered
+        description: "True when an item was out of stock, so the order did not ship in full."
+        data_type: boolean
+      - name: engraving_review_reason
+        description: "Why the engraving was held for review, if it was."
+        data_type: varchar
+
+  - name: member_order_line
+    description: >
+      One product on an order.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: order_line_id
+        description: "Order line identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: order_id
+        description: "The order."
+        data_type: varchar
+      - name: product_id
+        description: "The product."
+        data_type: varchar
+      - name: quantity
+        description: "How many."
+        data_type: integer
+      - name: unit_price
+        description: "Price of one, before discount."
+        data_type: decimal(18,2)
+      - name: discount_pct
+        description: "Discount in percent; 0 when none."
+        data_type: decimal(5,2)
+      - name: net_amount
+        description: "Line total after discount."
+        data_type: decimal(18,2)
+      - name: returned_quantity
+        description: "Units sent back: returned for a refund or for a replacement."
+        data_type: integer
+      - name: return_type
+        description: "Return (refunded), Replacement or Refund (refund only, nothing sent back)."
+        data_type: varchar
+      - name: return_reason
+        description: "Why the item was returned, replaced or refunded."
+        data_type: varchar
+      - name: refunded_amount
+        description: "Money given back for the line, in US dollars."
+        data_type: decimal(18,2)
+
+  - name: donation
+    description: >
+      A gift to the organisation: a won Opportunity of record type Donation.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+          glossary: ["Business.Donation"]
+    columns:
+      - name: donation_id
+        description: "Donation identifier (Opportunity id)."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: member_id
+        description: "Member who gave."
+        data_type: varchar
+      - name: campaign_id
+        description: "The appeal credited with the gift, if any."
+        data_type: varchar
+      - name: gift_type
+        description: "One-time, Monthly or Tribute."
+        data_type: varchar
+      - name: sales_channel
+        description: "Where the gift was made: Web, or Phone when added to a phone order."
+        data_type: varchar
+      - name: donated_at
+        description: "When the gift was made, in UTC."
+        data_type: timestamp(6)
+      - name: amount
+        description: "Gift amount in US dollars."
+        data_type: decimal(18,2)
+
+  - name: membership
+    description: >
+      One annual membership term. A renewal is a new term that points back to the one before.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+          glossary: ["Business.Membership"]
+    columns:
+      - name: membership_id
+        description: "Membership term identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: membership_number
+        description: "Membership number, as on the member's card."
+        data_type: varchar
+      - name: member_id
+        description: "The member."
+        data_type: varchar
+      - name: plan
+        description: "Basic, Advantage or Advantage Plus."
+        data_type: varchar
+      - name: starts_on
+        description: "First day of the term."
+        data_type: date
+      - name: ends_on
+        description: "Day the term ends."
+        data_type: date
+      - name: annual_fee
+        description: "Fee for the term in US dollars."
+        data_type: decimal(18,2)
+      - name: status
+        description: "Active, Renewed, Expired or Cancelled."
+        data_type: varchar
+      - name: auto_renew
+        description: "Whether the term renews automatically."
+        data_type: boolean
+      - name: previous_membership_id
+        description: "The term this one follows, for a renewal or a return."
+        data_type: varchar
+      - name: cancellation_reason
+        description: "Why the member cancelled, for a cancelled term."
+        data_type: varchar
+      - name: cancelled_on
+        description: "When a cancelled term was cancelled; its coverage ended that day."
+        data_type: date
+      - name: enrollment_channel
+        description: "Direct, or Partner when a partner organization enrolled the member."
+        data_type: varchar
+      - name: partner_id
+        description: "The partner organization that enrolled the member, if any."
+        data_type: varchar
+      - name: funding_source
+        description: "Who pays: Self-paid, Partner-funded, Sponsored or Free."
+        data_type: varchar
+      - name: sponsor_program
+        description: "For sponsored coverage: LEAP or Member Assistance Fund."
+        data_type: varchar
+      - name: renewal_route
+        description: "How this term was renewed: Automatic, MSA-assisted, Member-initiated, Partner authorization or Sponsor renewal. Empty for a first term or a reactivation."
+        data_type: varchar
+
+  - name: service_case
+    description: >
+      A member service case, emergency calls to the 24/7 line included.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: case_id
+        description: "Case identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: case_number
+        description: "Case number."
+        data_type: varchar
+      - name: member_id
+        description: "The member."
+        data_type: varchar
+      - name: case_type
+        description: "What the case is about, such as Emergency call or Billing question."
+        data_type: varchar
+      - name: origin
+        description: "How it reached us: Phone, Web, Email or Chat."
+        data_type: varchar
+      - name: priority
+        description: "Critical, High, Medium or Low."
+        data_type: varchar
+      - name: status
+        description: "New, Working, Escalated or Closed."
+        data_type: varchar
+      - name: is_escalated
+        description: "Whether it was escalated."
+        data_type: boolean
+      - name: opened_at
+        description: "When it was opened, in UTC."
+        data_type: timestamp(6)
+      - name: closed_at
+        description: "When it was closed; null while open."
+        data_type: timestamp(6)
+      - name: csat_score
+        description: "Satisfaction score from 1 to 5, when the member answered the survey."
+        data_type: integer
+      - name: direction
+        description: "Inbound, or Outbound for calls the agents make."
+        data_type: varchar
+      - name: answer_seconds
+        description: "Seconds the caller waited for a person; for an abandoned call, until they hung up."
+        data_type: integer
+      - name: is_abandoned
+        description: "The caller hung up before a person answered."
+        data_type: boolean
+      - name: handle_minutes
+        description: "Talk, hold and after-call work, in minutes, for a handled call."
+        data_type: double
+      - name: first_contact_resolved
+        description: "Resolved on first contact with no repeat; null where it does not apply."
+        data_type: boolean
+      - name: qa_score
+        description: "Quality assurance score out of 100, for a sampled contact."
+        data_type: integer
+      - name: info_handoff_seconds
+        description: "Emergency calls: seconds until verified member information was given to the responder."
+        data_type: integer
+      - name: is_qa_reviewed
+        description: "Emergency calls: the incident was reviewed for accuracy and protocol."
+        data_type: boolean
+      - name: has_critical_defect
+        description: "Emergency calls: the review found a critical accuracy or protocol defect."
+        data_type: boolean
+      - name: is_solicitation_eligible
+        description: "A call where asking for a donation is appropriate."
+        data_type: boolean
+      - name: was_donation_solicited
+        description: "The agent asked for a donation."
+        data_type: boolean
+      - name: membership_id
+        description: "Renewal outreach calls: the membership term whose payment failed."
+        data_type: varchar
+
+  - name: campaign_response
+    description: >
+      A member on a campaign's list, and whether they responded.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: campaign_member_id
+        description: "Campaign member identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: campaign_id
+        description: "The campaign."
+        data_type: varchar
+      - name: member_id
+        description: "The member; null if the contact is not a known member."
+        data_type: varchar
+      - name: status
+        description: "Sent, Opened, Clicked or Responded."
+        data_type: varchar
+      - name: has_responded
+        description: "Whether they responded."
+        data_type: boolean
+      - name: added_at
+        description: "When they were added to the list."
+        data_type: timestamp(6)
+      - name: responded_on
+        description: "When they first responded."
+        data_type: date
+
+  - name: partner
+    description: >
+      A partner organization that enrols, funds or sponsors members, or was pitched to. signed_on is null for one that never signed.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: partner_id
+        description: "Partner identifier (the Salesforce business account id)."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: partner_name
+        description: "Organization name."
+        data_type: varchar
+      - name: partner_type
+        description: "Regional Center, County agency, Law enforcement, Hospital, Clinic, Senior living, Home health or Nonprofit."
+        data_type: varchar
+      - name: program
+        description: "Regional Center, CLTS, LEAP or Affiliate."
+        data_type: varchar
+      - name: city
+        description: "City."
+        data_type: varchar
+      - name: state
+        description: "US state, as a two-letter code."
+        data_type: varchar
+      - name: signed_on
+        description: "When the partnership contract was won; null if never."
+        data_type: date
+
+  - name: partner_opportunity
+    description: >
+      The partnership pipeline: one opportunity per organization pitched, from qualification to a signed contract or a loss.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: opportunity_id
+        description: "Opportunity identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: partner_id
+        description: "The organization pitched."
+        data_type: varchar
+      - name: stage
+        description: "Proposal, Negotiation, Closed Won or Closed Lost."
+        data_type: varchar
+      - name: is_won
+        description: "A contract was signed."
+        data_type: boolean
+      - name: is_closed
+        description: "Won or lost; false while it is still open."
+        data_type: boolean
+      - name: qualified_at
+        description: "When the lead was qualified, in UTC."
+        data_type: timestamp(6)
+      - name: closes_on
+        description: "When it closed, or is expected to."
+        data_type: date
+      - name: contract_value
+        description: "Annual contract value, in US dollars."
+        data_type: decimal(18,2)
+      - name: lead_source
+        description: "Conference, Referral or Outbound."
+        data_type: varchar
+
+  - name: planned_gift_referral
+    description: >
+      A legacy or bequest gift a member mentioned, referred to the philanthropy team.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+          glossary: ["Business.Donation"]
+    columns:
+      - name: referral_id
+        description: "Referral identifier (Opportunity id)."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: member_id
+        description: "The member who mentioned it."
+        data_type: varchar
+      - name: referred_at
+        description: "When it was referred, in UTC."
+        data_type: timestamp(6)
+      - name: gift_type
+        description: "Bequest or Beneficiary designation."
+        data_type: varchar
+      - name: source
+        description: "Member service call, Mailing, Event or Website."
+        data_type: varchar
+
+  - name: payment_attempt
+    description: >
+      One attempt to collect a renewal payment. A renewal obligation (the term that came due) can have several: the first, automatic retries, and one an MSA takes on a call.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+          glossary: ["Business.Membership"]
+    columns:
+      - name: payment_attempt_id
+        description: "Attempt identifier."
+        data_type: varchar
+        data_tests: [unique, not_null]
+      - name: membership_id
+        description: "The term that came due: the renewal obligation."
+        data_type: varchar
+      - name: member_id
+        description: "The member paying."
+        data_type: varchar
+      - name: attempt_number
+        description: "1 for the first attempt on the obligation, then 2, 3 and so on."
+        data_type: integer
+      - name: attempted_at
+        description: "When the card was tried, in UTC."
+        data_type: timestamp(6)
+      - name: amount
+        description: "Amount asked, in US dollars."
+        data_type: decimal(18,2)
+      - name: payment_method
+        description: "Card, ACH or PayPal."
+        data_type: varchar
+      - name: route
+        description: "Automatic, Automatic retry, MSA-assisted or Member-initiated."
+        data_type: varchar
+      - name: result
+        description: "Approved or Declined."
+        data_type: varchar
+      - name: decline_reason
+        description: "Why it was declined."
+        data_type: varchar

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}KPI monitor{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block body %}
+<h1>KPI monitor</h1>
+<p class="muted">Latest complete period of each KPI, judged against its baseline and tolerance. A cell shows its most severe status, its exceptions and how many KPIs were assessed out of those reporting the segment. <a href="/kpi/catalog">All 91 KPIs</a></p>
+<div class="tiles">
+  <div class="tile"><b>{{ overall["Alert"] }}</b><span class="status alert">Alert</span></div>
+  <div class="tile"><b>{{ overall["Watch"] }}</b><span class="status watch">Watch</span></div>
+  <div class="tile"><b>{{ overall["On track"] }}</b><span class="status ok">On track</span></div>
+  <div class="tile"><b>{{ overall["Other"] }}</b><span class="status none">Not assessed</span></div>
+</div>
+<p class="muted" style="font-size:13px">Overall (all members), latest period of each component.</p>
+<div class="bar"><span class="label">Dimension</span>{% for d in dimensions %}<a class="chip{% if d == dimension %} on{% endif %}" href="/kpi?dim={{ d | urlencode }}">{{ d }}</a>{% endfor %}</div>
+<table class="heat">
+  <thead><tr><th>Pillar</th>{% for s in segments %}<th style="text-align:center">{{ s }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for line in grid %}
+    <tr><th>{{ line[0].pillar if line else "" }}</th>
+    {% for c in line %}<td class="cell {{ c.css }}">{% if c.eligible %}<a href="{{ c.url }}">{{ c.status }}<small>{{ c.exceptions }} exception{{ "" if c.exceptions == 1 else "s" }} · {{ c.assessed }}/{{ c.eligible }} assessed</small></a>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<h2>Exceptions{% if dimension != "All" %} by {{ dimension | lower }}{% endif %}</h2>
+<table>
+  <thead><tr><th>Status</th><th>KPI</th><th>Segment</th><th>Period</th><th class="num">Value</th><th class="num">Baseline</th><th>Signal</th></tr></thead>
+  <tbody>
+  {% for r in exceptions %}
+    <tr>
+      <td><span class="status {{ css(r.status) }}">{{ r.notification or r.status }}</span></td>
+      <td><a href="{{ link(r.component_id, r.dimension, r.segment) }}">{{ r.kpi_id }} {{ r.component_name }}</a></td>
+      <td>{{ r.segment }}</td>
+      <td>{{ period(r.period_start, r.grain) }}</td>
+      <td class="num">{{ fmt(r.value, r.unit) }}</td>
+      <td class="num">{{ fmt(r.baseline, r.unit) }}</td>
+      <td class="muted">{{ r.signal }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="muted">No exceptions in the latest periods.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

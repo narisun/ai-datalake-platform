@@ -28,3 +28,30 @@ roles:
   steward_finance:
     domains: [finance, sales]
     max_classification: confidential
+
+  # Membership analytics: trends by region, segment, plan and campaign. No personal
+  # or health data.
+  analyst_membership:
+    domains: [membership]
+    max_classification: internal
+
+  # Member services: may see who a member is, with contact details partly hidden.
+  # Not their health condition.
+  service_membership:
+    domains: [membership]
+    max_classification: confidential
+    masks:
+      - column: member.email
+        expression: "regexp_replace(email, '^[^@]+', '***')"
+      - column: dim_member.email
+        expression: "regexp_replace(email, '^[^@]+', '***')"
+      - column: member.phone
+        expression: "'***-***-' || substr(phone, -4)"
+      - column: dim_member.phone
+        expression: "'***-***-' || substr(phone, -4)"
+
+  # Emergency response: reads the member's full record, health condition included,
+  # to a first responder on the 24/7 line.
+  clinical_membership:
+    domains: [membership]
+    max_classification: restricted

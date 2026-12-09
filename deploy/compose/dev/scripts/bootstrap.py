@@ -178,6 +178,16 @@ def openmetadata() -> None:
         },
     )
     put(
+        "domains",
+        {
+            "name": "membership",
+            "displayName": "Membership",
+            "domainType": "Aggregate",
+            "description": "Members, their medical IDs and memberships, service cases, "
+            "campaigns and donations (Salesforce CRM).",
+        },
+    )
+    put(
         "glossaries",
         {"name": "Business", "displayName": "Business", "description": "Business terms."},
     )
@@ -199,7 +209,34 @@ def openmetadata() -> None:
             "synonyms": ["sale", "purchase"],
         },
     )
+    for name, description, synonyms in (
+        (
+            "Member",
+            "A person who has bought a medical ID and a membership, now or in the past.",
+            ["member", "subscriber"],
+        ),
+        (
+            "Membership",
+            "One year of the member service: the 24/7 emergency line and the member's "
+            "health record. Renewed yearly.",
+            ["plan", "subscription"],
+        ),
+        ("Donation", "A gift to the organisation.", ["gift", "contribution"]),
+    ):
+        put(
+            "glossaryTerms",
+            {
+                "name": name,
+                "glossary": "Business",
+                "description": description,
+                "synonyms": synonyms,
+            },
+        )
     put("teams", {"name": "sales-data", "displayName": "Sales Data", "teamType": "Group"})
+    put(
+        "teams",
+        {"name": "membership-data", "displayName": "Membership Data", "teamType": "Group"},
+    )
 
     write_workflows(token)
     secrets_dir = Path(os.environ["DL_SECRETS_DIR"])

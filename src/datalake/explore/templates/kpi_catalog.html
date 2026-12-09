@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}KPI catalog{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block body %}
+<h1>KPI catalog</h1>
+<p class="muted">{{ kpis }} KPIs in the framework; {{ live }} are calculated from Salesforce. The rest show the source system they are waiting for.</p>
+{% for pillar, rows in by_pillar %}
+<h2>{{ pillar }}</h2>
+<table>
+  <thead><tr><th>KPI</th><th>Component</th><th>Period</th><th>Owner</th><th class="num">Latest</th><th>Status</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td><strong>{{ r.kpi_id }}</strong> {{ r.kpi_name }}</td>
+      {% if r.source_status == "Live" %}
+      <td><a href="{{ link(r.component_id) }}">{{ r.component_name }}</a></td>
+      <td>{{ r.grain }}</td><td>{{ r.owner }}</td>
+      <td class="num">{{ fmt(r.latest_value, r.unit) }}</td>
+      <td><span class="status {{ css(r.latest_status or '') }}">{{ r.latest_status or "No data" }}</span></td>
+      {% else %}
+      <td class="muted" title="{{ r.definition }}">{{ r.definition }}</td>
+      <td>{{ r.grain }}</td><td>{{ r.owner }}</td><td></td>
+      <td><span class="status none" title="{{ r.missing_source }}">Source not connected</span><br><small class="muted">{{ r.missing_source }}</small></td>
+      {% endif %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endfor %}
+{% endblock %}

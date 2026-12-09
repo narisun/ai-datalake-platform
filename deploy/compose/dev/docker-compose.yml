@@ -172,6 +172,9 @@ services:
     volumes:
       - ./trino/catalog:/etc/trino/catalog:ro
       - ./trino/config.properties:/etc/trino/config.properties:ro
+      # The image's default heap is 80% of the machine, which leaves nothing for the
+      # rest of the stack: under load the kernel then kills Trino. 10 GB is plenty here.
+      - ./trino/jvm.config:/etc/trino/jvm.config:ro
       - ./trino/access-control.properties:/etc/trino/access-control.properties:ro
       - ./trino/password-authenticator.properties:/etc/trino/password-authenticator.properties:ro
       - trino-tls:/etc/trino/tls:ro
@@ -327,6 +330,9 @@ services:
       # One instance and no pre-aggregations, so Cube Store is not needed. Without
       # pre-aggregations every query goes to Trino, where access is enforced.
       CUBEJS_CACHE_AND_QUEUE_DRIVER: memory
+      # Queries Cube sends to Trino at once, per role (the default is 2). A member's
+      # page asks for a total from every fact at the same time.
+      CUBEJS_CONCURRENCY: "8"
       CUBEJS_TELEMETRY: "false"
     volumes:
       - ./cube/cube.py:/cube/conf/cube.py:ro

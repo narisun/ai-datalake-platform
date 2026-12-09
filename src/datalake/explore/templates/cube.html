@@ -3,7 +3,8 @@
 {% block body %}
 <h1>{{ cube.title }}</h1>
 <div class="crumbs">{% for label, url in crumbs %}{% if loop.last %}<span>{{ label }}</span>{% else %}<a href="{{ url }}">{{ label }}</a>{% endif %}{% endfor %}</div>
-<div class="bar"><span class="label">Group by</span>{% for label, url, on in regroup %}<a class="chip{% if on %} on{% endif %}" href="{{ url }}">{{ label }}</a>{% endfor %}</div>
+{% for group, links in regroup %}<div class="bar"><span class="label">{% if loop.first %}Group by{% endif %}</span><span class="group">{{ group }}</span>{% for label, url, on in links %}<a class="chip{% if on %} on{% endif %}" href="{{ url }}">{{ label }}</a>{% endfor %}</div>
+{% endfor %}
 <div class="bar"><span class="label">Measures</span>{% for label, url, on in measure_links %}<a class="chip{% if on %} on{% endif %}" href="{{ url }}">{{ label }}</a>{% endfor %}</div>
 <div class="bar"><a href="{{ view.rows_url() }}">Show the rows behind this view</a></div>
 <table>
@@ -11,7 +12,7 @@
   <tbody>
   {% for r in table %}
     <tr>
-      {% if view.by %}<td>{% if r.drill %}<a href="{{ r.drill }}">{{ r.value if r.value is not none else "(none)" }}</a>{% else %}{{ r.value if r.value is not none else "(none)" }}{% endif %}</td>{% endif %}
+      {% if view.by %}<td>{% if r.drill %}<a href="{{ r.drill }}">{{ r.value if r.value is not none else "(none)" }}</a>{% elif r.name %}{{ r.name }} <span class="muted">{{ r.value }}</span>{% else %}{{ r.value if r.value is not none else "(none)" }}{% endif %}</td>{% endif %}
       {% for cell in r.cells %}<td class="num">{{ cell }}</td>{% endfor %}
       <td class="actions">{% if r.entity %}<a href="{{ r.entity }}">open</a>{% endif %}<a href="{{ r.rows }}">rows</a></td>
     </tr>

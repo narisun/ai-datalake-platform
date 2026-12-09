@@ -1,0 +1,26 @@
+select
+    case_id,
+    case_number,
+    member_id,
+    case_type,
+    origin,
+    priority,
+    status,
+    is_escalated,
+    opened_at,
+    closed_at,
+    csat_score,
+    direction,
+    answer_seconds,
+    is_abandoned,
+    handle_minutes,
+    first_contact_resolved,
+    qa_score,
+    info_handoff_seconds,
+    is_qa_reviewed,
+    has_critical_defect,
+    is_solicitation_eligible,
+    was_donation_solicited,
+    membership_id
+from {{ ref('stg_sf_cases') }}
+where reject_reason is null

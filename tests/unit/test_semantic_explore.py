@@ -26,6 +26,7 @@ from datalake.explore.navigation import (
     parse_period,
     parse_view,
     period_label,
+    row_value,
     rows_query,
 )
 from datalake.policy.policy_file import parse_access_rules
@@ -167,6 +168,16 @@ def test_each_role_is_offered_only_members_at_or_below_its_ceiling() -> None:
         ({"measures": []}, "at least one measure"),
         ({"joins": [{"to": "nowhere", "column": "customer_id"}]}, "is not a cube"),
         ({"hierarchies": [{"name": "h", "levels": ["country"]}]}, "bad levels"),
+        (
+            {"hierarchies": [{"name": "h", "levels": ["dim_customer.nope", "country"]}]},
+            "bad levels",
+        ),
+        (
+            {"hierarchies": [{"name": "h", "levels": ["stg_orders.order_id", "country"]}]},
+            "bad levels",
+        ),
+        ({"label": "nope"}, "label"),
+        ({"measures": [{"name": "amount", "type": "sum", "sql": "amount"}]}, "already used"),
     ],
 )
 def test_bad_cube_blocks_are_refused(change: dict[str, Any], message: str) -> None:
@@ -175,6 +186,21 @@ def test_bad_cube_blocks_are_refused(change: dict[str, Any], message: str) -> No
     spec.update(change)
     with pytest.raises(CubeModelError, match=message):
         build_cube_model(manifest, POLICY)
+
+
+def test_hierarchies_may_drill_through_a_joined_cube_and_live_in_meta() -> None:
+    manifest = _manifest()
+    spec = manifest["nodes"]["model.p.fct_orders"]["config"]["meta"]["cube"]
+    spec["hierarchies"] = [{"name": "h", "levels": ["dim_customer.country", "customer_id"]}]
+    spec["label"] = "order_id"
+    orders = next(
+        c for c in build_cube_model(manifest, POLICY)["cubes"] if c["name"] == "fct_orders"
+    )
+    assert "hierarchies" not in orders  # Cube's own hierarchies cannot cross cubes
+    assert orders["meta"]["hierarchies"] == [
+        {"name": "h", "levels": ["dim_customer.country", "customer_id"]}
+    ]
+    assert orders["meta"]["label"] == "order_id"
 
 
 # --- navigation ---------------------------------------------------------------------------
@@ -188,6 +214,11 @@ META: dict[str, Any] = {
                 "primary_key": "order_id",
                 "time_dimension": "ordered_at",
                 "links": {"order_id": "fct_orders", "customer_id": "dim_customer"},
+                "hierarchies": [
+                    {"name": "geography", "levels": ["country", "customer_id"]},
+                    {"name": "tiers", "levels": ["dim_customer.tier", "customer_id"]},
+                    {"name": "hidden", "levels": ["dim_customer.secret", "customer_id"]},
+                ],
             },
             "dimensions": [
                 {
@@ -208,12 +239,6 @@ META: dict[str, Any] = {
                 },
                 {"name": "fct_orders.orders", "shortTitle": "Orders"},
             ],
-            "hierarchies": [
-                {
-                    "name": "fct_orders.geography",
-                    "levels": ["fct_orders.country", "fct_orders.customer_id"],
-                }
-            ],
         },
         {
             "name": "dim_customer",
@@ -222,13 +247,16 @@ META: dict[str, Any] = {
                 "primary_key": "customer_id",
                 "time_dimension": None,
                 "links": {"customer_id": "dim_customer"},
+                "label": "full_name",
             },
             "dimensions": [
                 {"name": "dim_customer.customer_id", "shortTitle": "Customer id", "type": "string"},
+                {"name": "dim_customer.full_name", "shortTitle": "Full name", "type": "string"},
                 {"name": "dim_customer.country", "shortTitle": "Country", "type": "string"},
+                {"name": "dim_customer.tier", "shortTitle": "Tier", "type": "string"},
+                {"name": "dim_customer.joined_at", "shortTitle": "Joined at", "type": "time"},
             ],
             "measures": [{"name": "dim_customer.customers", "shortTitle": "Customers"}],
-            "hierarchies": [],
         },
     ]
 }
@@ -301,7 +329,7 @@ def test_drilling_through_a_hierarchy_and_stopping_at_the_bottom() -> None:
     assert below.drill("1", ORDERS) is None
     query = grouped_query(below, ORDERS)
     assert query["measures"] == ["fct_orders.revenue"]
-    assert query["dimensions"] == ["fct_orders.customer_id"]
+    assert query["dimensions"] == ["fct_orders.customer_id", "dim_customer.full_name"]
     assert query["filters"] == [
         {"member": "fct_orders.country", "operator": "equals", "values": ["GB"]}
     ]
@@ -360,7 +388,15 @@ class FakeCube:
         if query.get("ungrouped") and query["dimensions"][0].startswith("dim_customer"):
             return httpx.Response(
                 200,
-                json={"data": [{"dim_customer.customer_id": "1", "dim_customer.country": "GB"}]},
+                json={
+                    "data": [
+                        {
+                            "dim_customer.customer_id": "1",
+                            "dim_customer.country": "GB",
+                            "dim_customer.full_name": "Ada Lovelace",
+                        }
+                    ]
+                },
             )
         if "timeDimensions" in query and query["timeDimensions"][0].get("granularity") == "year":
             return httpx.Response(
@@ -375,13 +411,14 @@ class FakeCube:
                     ]
                 },
             )
-        if query.get("dimensions") == ["fct_orders.customer_id"]:
+        if query.get("dimensions", [""])[0] == "fct_orders.customer_id":
             return httpx.Response(
                 200,
                 json={
                     "data": [
                         {
                             "fct_orders.customer_id": "1",
+                            "dim_customer.full_name": "Ada Lovelace",
                             "fct_orders.revenue": "1000",
                             "fct_orders.orders": "2",
                         }
@@ -466,6 +503,7 @@ def test_bottom_level_links_to_the_entity_page(browser: TestClient) -> None:
     page = browser.get("/cube/fct_orders?by=customer_id&cut=country:GB").text
     # customer_id is the bottom of the hierarchy: no drill link, but the customer's page.
     assert 'href="/entity/dim_customer/1"' in page
+    assert 'Ada Lovelace <span class="muted">1</span>' in page
     assert 'href="/cube/fct_orders?by=' not in page.split("<tbody>")[1]
 
 
@@ -510,3 +548,84 @@ def test_measure_format_comes_from_cubes_format_alias() -> None:
     assert revenue.format == "number_2"
     assert format_measure("277330", revenue) == "277,330.00"
     assert format_measure("20015", ORDERS.measures["orders"]) == "20,015"
+
+
+def test_a_fact_offers_the_attributes_of_the_cubes_it_joins() -> None:
+    assert {"dim_customer.country", "dim_customer.tier", "dim_customer.full_name"} <= set(
+        ORDERS.dimensions
+    )
+    # The joined key is the fact's own column; the joined dates are not its time.
+    assert "dim_customer.customer_id" not in ORDERS.dimensions
+    assert "dim_customer.joined_at" not in ORDERS.dimensions
+    assert ORDERS.joined == {"dim_customer": "Customers"}
+    assert set(ORDERS.own_dimensions()) == {"order_id", "customer_id", "country", "ordered_at"}
+
+
+def test_joined_attributes_group_cut_and_drill() -> None:
+    view = parse_view(ORDERS, "dim_customer.tier", "dim_customer.country:GB", None)
+    query = grouped_query(view, ORDERS)
+    assert query["dimensions"] == ["dim_customer.tier"]
+    assert query["filters"] == [
+        {"member": "dim_customer.country", "operator": "equals", "values": ["GB"]}
+    ]
+    below = view.drill("Gold", ORDERS)
+    assert below is not None
+    assert below.url() == (
+        "/cube/fct_orders?by=customer_id&cut=dim_customer.country:GB|dim_customer.tier:Gold"
+    )
+    assert row_value({"dim_customer.tier": "Gold"}, view, ORDERS) == "Gold"
+    assert rows_query(view, ORDERS)["dimensions"] == [
+        "fct_orders.order_id",
+        "fct_orders.customer_id",
+        "fct_orders.country",
+        "fct_orders.ordered_at",
+    ]
+
+
+def test_a_level_the_role_may_not_see_drops_out_of_the_hierarchy() -> None:
+    assert ("dim_customer.tier", "customer_id") in ORDERS.hierarchies
+    assert all("dim_customer.secret" not in levels for levels in ORDERS.hierarchies)
+
+
+def test_a_cube_the_role_may_not_see_adds_nothing() -> None:
+    only_orders = {"cubes": [c for c in META["cubes"] if c["name"] == "fct_orders"]}
+    orders = cubes_from_meta(only_orders)["fct_orders"]
+    assert all(d.cube == "" for d in orders.dimensions.values())
+    assert orders.hierarchies == (("country", "customer_id"),)
+
+
+def test_rates_are_shown_as_percentages() -> None:
+    from datalake.explore.navigation import Member, format_measure
+
+    assert format_measure("0.7254", Member("rate", "Rate", "number", format="percent")) == "72.5%"
+
+
+def test_regroup_chips_are_grouped_by_cube(browser: TestClient) -> None:
+    page = browser.get("/cube/fct_orders?by=country").text
+    assert '<span class="group">Customers</span>' in page
+    assert 'href="/cube/fct_orders?by=dim_customer.tier"' in page
+
+
+def test_entity_heading_uses_the_label_when_visible(fake: FakeCube) -> None:
+    http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
+    client = TestClient(create_app(CubeClient(http, "http://c", "s"), ["analyst"]))
+    client.cookies.set(ROLE_COOKIE, "analyst")
+    page = client.get("/entity/dim_customer/1").text
+    assert "<h1>Ada Lovelace</h1>" in page
+    assert "Customers · 1" in page
+
+
+def test_a_key_is_shown_with_its_name_when_the_role_may_see_it() -> None:
+    from datalake.explore.navigation import row_name
+
+    assert ORDERS.names == {"customer_id": "dim_customer.full_name"}
+    view = View("fct_orders", "customer_id")
+    assert grouped_query(view, ORDERS)["dimensions"] == [
+        "fct_orders.customer_id",
+        "dim_customer.full_name",
+    ]
+    assert row_name({"dim_customer.full_name": "Ada"}, view, ORDERS) == "Ada"
+    hidden = {"cubes": [dict(c) for c in META["cubes"]]}
+    customer = hidden["cubes"][1]
+    customer["dimensions"] = [d for d in customer["dimensions"] if "full_name" not in d["name"]]
+    assert cubes_from_meta(hidden)["fct_orders"].names == {}

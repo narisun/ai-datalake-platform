@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
-from datalake.control import ConfigResolver, Control
+from datalake.control import ConfigResolver, Control, ProcessBusyError
 from datalake.control.testing import (
     InMemoryControlStore,
     SequentialUuids,
@@ -306,3 +308,28 @@ async def test_lake_failure_is_not_recorded_as_loaded_and_is_retried(world: Worl
     world.lake.insert = real_insert  # type: ignore[method-assign]
     assert await world.ingest() == {"shop/orders/orders_01.csv": "loaded"}
     assert len(world.orders()) == 1
+
+
+class SlowWriter(InMemoryRawTableWriter):
+    """Hands control back mid-load, as a real lake write does while Trino works."""
+
+    async def truncate(self, schema: str, table: str) -> None:
+        await asyncio.sleep(0.01)
+        await super().truncate(schema, table)
+
+
+async def test_two_ingests_never_overlap(world: World) -> None:
+    # A scheduled run starting while a manual one was still loading once emptied and
+    # refilled the same table twice over, leaving duplicate rows.
+    world.lake = SlowWriter()
+    await world.landing.put("shop/customers/c.csv", b"Customer ID\n1\n2\n")
+
+    results = await asyncio.gather(world.ingest(), world.ingest(), return_exceptions=True)
+
+    assert sum(isinstance(r, ProcessBusyError) for r in results) == 1
+    assert sorted(str(r["customer_id"]) for r in world.lake.table("raw", "customers")) == [
+        "1",
+        "2",
+    ]
+    assert len(world.store.list_runs(None, 10)) == 1
+    assert await world.ingest() == {"shop/customers/c.csv": "unchanged"}

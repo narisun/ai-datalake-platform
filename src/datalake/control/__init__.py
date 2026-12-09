@@ -9,12 +9,14 @@ A process does its work inside `control.start(name)`:
             step.rows_written = 1250
 
 A process that is not registered, or is disabled, gets an exception and no configuration.
+`control.start(name, exclusive=True)` also refuses to overlap another run of the process.
 """
 
 from datalake.control.config import ConfigResolver
 from datalake.control.errors import (
     ConfigError,
     ControlError,
+    ProcessBusyError,
     ProcessDisabledError,
     ProcessNotRegisteredError,
     SecretNotFoundError,
@@ -31,6 +33,7 @@ __all__ = [
     "ControlError",
     "ControlStore",
     "Process",
+    "ProcessBusyError",
     "ProcessDisabledError",
     "ProcessNotRegisteredError",
     "RunContext",

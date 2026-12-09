@@ -69,7 +69,7 @@ async def run_transform(control: Control, engine_factory: EngineFactory) -> RunR
     A stale source does not stop the build: what did arrive is still published. But
     the run then ends as failed, so someone is told.
     """
-    with control.start(PROCESS) as run:
+    with control.start(PROCESS, exclusive=True) as run:
         settings = run.config(TransformSettings)
         engine = engine_factory(settings, run.run_id)
 
