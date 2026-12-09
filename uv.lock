@@ -43,6 +43,13 @@ dbt = [
     { name = "dbt-core" },
     { name = "dbt-trino" },
 ]
+explore = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "jinja2" },
+    { name = "python-multipart" },
+    { name = "uvicorn" },
+]
 ingest = [
     { name = "openpyxl" },
     { name = "pyarrow" },
@@ -58,7 +65,7 @@ storage = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "ai-datalake-platform", extra = ["agent", "dbt", "ingest", "search", "storage"] },
+    { name = "ai-datalake-platform", extra = ["agent", "dbt", "explore", "ingest", "search", "storage"] },
     { name = "hypothesis" },
     { name = "import-linter" },
     { name = "pyright" },
@@ -74,8 +81,11 @@ requires-dist = [
     { name = "azure-storage-blob", marker = "extra == 'storage'", specifier = ">=12.20" },
     { name = "dbt-core", marker = "extra == 'dbt'", specifier = ">=1.10,<2" },
     { name = "dbt-trino", marker = "extra == 'dbt'", specifier = ">=1.9" },
+    { name = "fastapi", marker = "extra == 'explore'", specifier = ">=0.115" },
     { name = "httpx", marker = "extra == 'agent'", specifier = ">=0.27" },
+    { name = "httpx", marker = "extra == 'explore'", specifier = ">=0.27" },
     { name = "httpx", marker = "extra == 'search'", specifier = ">=0.27" },
+    { name = "jinja2", marker = "extra == 'explore'", specifier = ">=3.1" },
     { name = "langgraph", marker = "extra == 'agent'", specifier = ">=0.4" },
     { name = "obstore", marker = "extra == 'storage'", specifier = ">=0.6" },
     { name = "openpyxl", marker = "extra == 'ingest'", specifier = ">=3.1" },
@@ -83,16 +93,18 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'ingest'", specifier = ">=17" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "python-dotenv", specifier = ">=1.0" },
+    { name = "python-multipart", marker = "extra == 'explore'", specifier = ">=0.0.9" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "sqlglot", marker = "extra == 'agent'", specifier = ">=26" },
     { name = "trino", marker = "extra == 'agent'", specifier = ">=0.330" },
     { name = "trino", marker = "extra == 'ingest'", specifier = ">=0.330" },
+    { name = "uvicorn", marker = "extra == 'explore'", specifier = ">=0.30" },
 ]
-provides-extras = ["storage", "ingest", "search", "agent", "dbt"]
+provides-extras = ["storage", "ingest", "search", "agent", "dbt", "explore"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "ai-datalake-platform", extras = ["storage", "dbt", "ingest", "search", "agent"] },
+    { name = "ai-datalake-platform", extras = ["storage", "dbt", "ingest", "search", "agent", "explore"] },
     { name = "hypothesis", specifier = ">=6.115" },
     { name = "import-linter", specifier = ">=2.1" },
     { name = "pyright", specifier = ">=1.1.389" },
@@ -100,6 +112,15 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "ruff", specifier = ">=0.8" },
     { name = "types-pyyaml", specifier = ">=6.0" },
+]
+
+[[package]]
+name = "annotated-doc"
+version = "0.0.7"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/0b/7d/bdbf3062e5dae31da8b3de1e3269110beb93d268df4a7f6d22b167c6cee0/annotated_doc-0.0.7.tar.gz", hash = "sha256:0a30ef8f5322a4173720ae6712dc9a5e58f5a19868f3f167b4b5778db066c2b5", size = 10764, upload-time = "2026-11-18T11:06:55.181Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5e/b1/9530d6bee606979d54501adcc767d958a38929827f11a524b0d93429d2ad/annotated_doc-0.0.7-py3-none-any.whl", hash = "sha256:6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6", size = 5286, upload-time = "2026-11-18T11:06:54.096Z" },
 ]
 
 [[package]]
@@ -677,6 +698,24 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d3/38/af70d7ab1ae9d4da450eeec1fa3918940a5fafb9055e934af8d6eb0c2313/et_xmlfile-2.0.0.tar.gz", hash = "sha256:dab3f4764309081ce75662649be815c4c9081e88f0837825f90fd28317d4da54", size = 17234, upload-time = "2024-10-25T17:25:40.039Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl", hash = "sha256:7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa", size = 18059, upload-time = "2024-10-25T17:25:39.051Z" },
+]
+
+[[package]]
+name = "fastapi"
+version = "0.166.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "annotated-doc" },
+    { name = "anyio" },
+    { name = "opentelemetry-api" },
+    { name = "pydantic" },
+    { name = "starlette" },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f5/63/f2aeefc037d4057c2c8d81fe7f1062c62e62a33b3e04339a2b5f5e036e65/fastapi-0.166.0.tar.gz", hash = "sha256:187beb3fa5a749e0644fe90fd4b4cd9f0569e67dc04901b04da9a941a19c2db7", size = 562581, upload-time = "2026-12-09T00:21:14.793Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/df/48/610571d52434f658a11439e19273e8231c3de266533137153d998c017670/fastapi-0.166.0-py3-none-any.whl", hash = "sha256:1fe7c83e328de6931066ac4c46eb442a5591ea4aa7232373d61cc61e606b0011", size = 161541, upload-time = "2026-12-09T00:21:13.262Z" },
 ]
 
 [[package]]
@@ -2140,6 +2179,15 @@ wheels = [
 ]
 
 [[package]]
+name = "python-multipart"
+version = "0.0.34"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/7e/c0/c753d487a83d873f6946cee6cbc26cea3fe59a476ad0de99a14938a2fbd8/python_multipart-0.0.34.tar.gz", hash = "sha256:b998ae90ca6e1e363261ce2e0e230281b8af53867b757970abd69ee9edcd843a", size = 52456, upload-time = "2026-11-16T10:40:38.261Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f5/0e/090c52b122d8ec5fa37942c1410fea9cf04ce98bca0c84dde7f0aa11594d/python_multipart-0.0.34-py3-none-any.whl", hash = "sha256:ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91", size = 32585, upload-time = "2026-11-16T10:40:37.119Z" },
+]
+
+[[package]]
 name = "python-slugify"
 version = "9.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2551,6 +2599,19 @@ wheels = [
 ]
 
 [[package]]
+name = "starlette"
+version = "1.10.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/48/bb/3d8757f21e9a53d9035c9eb039a777047139a16bfdbedfc7a58241c3d914/starlette-1.10.0.tar.gz", hash = "sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b", size = 2734356, upload-time = "2026-10-24T15:04:12.342Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl", hash = "sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4", size = 80571, upload-time = "2026-10-24T15:04:10.371Z" },
+]
+
+[[package]]
 name = "tabulate"
 version = "0.10.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2714,6 +2775,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/07/92/5b84a87dd4127a14337d42eb4a24a764583e4decc2675a9949d4568b16e1/uuid_utils-0.19.0-cp315-cp315t-win32.whl", hash = "sha256:5397581f40e268535cd48230e4f2f372dc5f3e70ce79e0aff9cb5ceb838163c8", size = 172512, upload-time = "2026-10-26T10:55:08.261Z" },
     { url = "https://files.pythonhosted.org/packages/d6/43/a11a33e39f64c50f17483842652933b8ef769ce7cac3399ed7d2a2b928c2/uuid_utils-0.19.0-cp315-cp315t-win_amd64.whl", hash = "sha256:225752e3c36b7c861eb1bbceb5c9197c134c806b210ed53dcacf6339a3d599e6", size = 178626, upload-time = "2026-10-26T10:55:09.658Z" },
     { url = "https://files.pythonhosted.org/packages/ab/78/4f9dc891db194ce8107c9704d7e2e51da558af457e64134da1b1a7c5db1f/uuid_utils-0.19.0-cp315-cp315t-win_arm64.whl", hash = "sha256:bfcda2352c1500230227da5475139ab177bb2516309254cd74ade19a28cb842d", size = 175582, upload-time = "2026-10-26T10:55:11.001Z" },
+]
+
+[[package]]
+name = "uvicorn"
+version = "0.56.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "h11" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b5/ed/e5edf642fd8ce51f4695d71ce6ac8a3396bf04ddc0c58fa1e88979096117/uvicorn-0.56.0.tar.gz", hash = "sha256:060a22a20146effda0dc29a84b500504a5645f357b796f2e53c075b39c3ca440", size = 116944, upload-time = "2026-12-07T13:56:52.882Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/89/03/e02c59c64b5e225d7a277e10586ac3e60ddb3c9ee839ce201313520d914a/uvicorn-0.56.0-py3-none-any.whl", hash = "sha256:978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d", size = 88595, upload-time = "2026-12-07T13:56:51.747Z" },
 ]
 
 [[package]]

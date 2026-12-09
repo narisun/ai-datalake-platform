@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ cube.title }} {{ key }}{% endblock %}
+{% block body %}
+<div class="crumbs"><a href="/cube/{{ cube.name }}">{{ cube.title }}</a><span>{{ key }}</span></div>
+<h1>{{ cube.title }} {{ key }}</h1>
+<dl>{% for label, value in attributes %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+{% for r in related %}
+<h2>{{ r.cube.title }} <span class="muted">by {{ r.via.title }}</span></h2>
+<dl>{% for label, value in r.totals %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+<div class="bar"><a href="{{ r.explore }}">Explore</a> · <a href="{{ r.rows }}">Rows</a></div>
+{% endfor %}
+{% endblock %}

@@ -36,6 +36,8 @@ PROCESSES = {
     "catalog-sync": "Refresh OpenMetadata from Trino, dbt and Airflow",
     "index": "Keep the agent's search index in step with the catalog",
     "agent": "Searches and questions asked through the platform",
+    "cube-model": "Write the semantic layer's model from dbt and the access policy",
+    "explore": "The data explorer web app",
 }
 
 CONFIG = {
@@ -57,6 +59,8 @@ CONFIG = {
     "opensearch_url": "http://opensearch:9200",
     "embed_url": "http://tei-embed",
     "rerank_url": "http://tei-rerank",
+    "cube_url": "http://cube:4000",
+    "cube_api_secret": "${secret:cube-api-secret}",
     # The agent signs in to Trino as the platform's account and acts as the asker's role.
     "agent_trino_password": "${secret:trino-app-password}",
     "anthropic_api_key": "${secret:anthropic-api-key}",

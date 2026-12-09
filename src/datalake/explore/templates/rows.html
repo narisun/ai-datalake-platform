@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ cube.title }}: rows{% endblock %}
+{% block body %}
+<h1>{{ cube.title }}: rows</h1>
+<div class="crumbs">{% for label, url in crumbs %}<a href="{{ url }}">{{ label }}</a>{% endfor %}<span>Rows</span></div>
+<p class="muted">Up to 200 rows, newest first. <a href="{{ back }}">Back to totals</a></p>
+<table>
+  <thead><tr>{% for c in columns %}<th>{{ c.title }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for row in table %}
+    <tr>{% for cell in row %}<td>{% if cell.link %}<a href="{{ cell.link }}">{{ cell.text }}</a>{% else %}{{ cell.text }}{% endif %}</td>{% endfor %}</tr>
+  {% else %}
+    <tr><td colspan="{{ columns|length }}" class="muted">No rows.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

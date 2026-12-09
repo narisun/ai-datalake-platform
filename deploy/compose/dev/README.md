@@ -16,6 +16,8 @@ expose these ports beyond the host.
 | `opensearch` | OpenMetadata's search, and the agent's search index | 9200 |
 | `openmetadata` | The unified layer: tables, lineage, tests, pipelines, glossary | 8585 |
 | `airflow` | Scheduler and orchestrator, with the platform installed in its own environment | 8080 |
+| `cube` | Semantic layer (Cube Core): cubes over the dbt marts, queried as the viewer's role | 4000 |
+| `explorer` | The data explorer web app: browse the cubes with links | 8090 |
 | `azurite` | Azure storage emulator. Holds the `landing` container that files are dropped into | 10000 |
 | `tei-embed`, `tei-rerank` | Model services for search: one turns text into vectors, one re-orders results | internal |
 
@@ -208,6 +210,33 @@ $A /opt/datalake/venv/bin/python /opt/datalake/dev/scenarios_agent.py   # 9 chec
 
 The model services use small models (`bge-small-en-v1.5`, `bge-reranker-base`) so the
 stack fits a laptop. The first start downloads them (about 1.5 GB).
+
+## Cubes and the data explorer (spike)
+
+`cube` runs Cube Core, the semantic layer: measures, dimensions and hierarchies over the
+dbt marts. Open http://localhost:8090 for the explorer, choose a role, and click down
+from year to quarter to month, or from country to customer to the customer's page.
+Every view is its own URL, for example:
+
+```
+/cube/fct_orders?by=ordered_at:month&cut=ordered_at:2026|ordered_at:2026-Q4
+/cube/fct_orders?by=customer_id&cut=country:GB
+/cube/fct_orders/rows?cut=customer_id:1          the orders behind a view
+/entity/dim_customer/1                           one customer and their facts
+```
+
+- **Definitions stay in dbt.** A mart becomes a cube when its YAML has a `meta.cube`
+  block (measures, joins, hierarchies); every column becomes a dimension. The
+  pipeline's `cube_model` task writes Cube's model from the dbt manifest and
+  `access.yml`, and Cube picks up the new model without a restart.
+- **Queries run as the viewer's role.** Cube signs in to Trino as `svc_datalake` and
+  queries as `role_<name>` (`cube/cube.py`), so Trino's rules apply, masks included.
+  Cube's own access policies, generated from `access.yml`, only decide which
+  measures and dimensions each role is offered.
+- **No pre-aggregations.** They would serve data from Cube's own store, outside
+  Trino's rules. Not needed at this data size.
+- **The role picker is for development only.** With Entra sign-in, the role comes
+  from the user's token.
 
 ## What is a stand-in
 

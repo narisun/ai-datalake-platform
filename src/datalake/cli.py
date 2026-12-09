@@ -119,6 +119,17 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="action", required=True
     )
     policy.add_parser("validate", help="check an access.yml file").add_argument("path", type=Path)
+
+    # dl explore
+    explore = commands.add_parser("explore", help="run the data explorer web app")
+    explore.add_argument("--host", default="127.0.0.1")
+    explore.add_argument("--port", type=int, default=8090)
+
+    # dl cube-model
+    cube = commands.add_parser("cube-model", help="write Cube's data model from dbt and the policy")
+    cube.add_argument("--policy", type=Path, required=True, help="access.yml")
+    cube.add_argument("--manifest", type=Path, required=True, help="dbt manifest.json")
+    cube.add_argument("--out", type=Path, required=True, help="the YAML file to write")
     trino = policy.add_parser("trino-rules", help="generate Trino access rules from the policy")
     trino.add_argument("--policy", type=Path, required=True, help="access.yml")
     trino.add_argument("--manifest", type=Path, required=True, help="dbt manifest.json")
@@ -439,6 +450,49 @@ async def _ask(control: Control, role: str, question: str) -> int:
     return 0
 
 
+def _explore(control: Control, host: str, port: int) -> int:
+    import httpx
+    import uvicorn
+    from pydantic import BaseModel
+
+    from datalake.explore.app import create_app
+    from datalake.explore.cube_client import CubeClient
+
+    class ExploreSettings(BaseModel):
+        cube_url: str
+        cube_api_secret: str
+        access_policy_file: Path
+
+    # Starting the app is recorded as a run of the `explore` process; the app then
+    # serves until stopped.
+    with control.start("explore") as run:
+        settings = run.config(ExploreSettings)
+        roles = sorted(load_access_rules(settings.access_policy_file).roles)
+    client = CubeClient(httpx.AsyncClient(timeout=120), settings.cube_url, settings.cube_api_secret)
+    uvicorn.run(create_app(client, roles), host=host, port=port, log_level="info")
+    return 0
+
+
+def _cube_model(policy: Path, manifest: Path, out: Path) -> int:
+    import yaml
+
+    from datalake.semantic.cube_model import build_cube_model
+
+    try:
+        raw = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"cannot read dbt manifest {manifest}: {exc}") from exc
+    document = build_cube_model(raw, load_access_rules(policy))
+    text = yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # Written beside the target and renamed, so Cube never reads half a file.
+    partial = out.with_suffix(out.suffix + ".partial")
+    partial.write_text(text, encoding="utf-8", newline="\n")
+    partial.replace(out)
+    print(f"wrote {len(document['cubes'])} cube(s) to {out}")
+    return 0
+
+
 def _dbt_engine(settings: TransformSettings, run_id: str) -> DocsEngine:
     # Imported here so that `dl` works without dbt installed for every other command.
     from datalake.transform.dbt_core_runner import DbtCoreRunner
@@ -466,6 +520,8 @@ def main(
             return _policy(args)
         if args.command == "check-tags":
             return _check_tags(args.manifest)
+        if args.command == "cube-model":
+            return _cube_model(args.policy, args.manifest, args.out)
 
         env = environment if environment is not None else load_environment()
         if args.command == "db":
@@ -497,6 +553,8 @@ def main(
             )
         if args.command == "ask":
             return asyncio.run(_ask(build_control(env, control_store), args.role, args.question))
+        if args.command == "explore":
+            return _explore(build_control(env, control_store), args.host, args.port)
         if args.command == "files":
             return _files(args, control_store)
         if args.command == "transform":

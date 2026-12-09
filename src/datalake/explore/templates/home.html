@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Cubes</h1>
+<p class="muted">What {{ role }} may explore.</p>
+{% if not cubes %}<p>This role may see no cubes.</p>{% endif %}
+<div class="cards">
+{% for c in cubes %}
+  <div class="card">
+    <a href="/cube/{{ c.name }}"><strong>{{ c.title }}</strong></a>
+    <div class="muted">{{ c.description }}</div>
+    <div class="bar"><span class="label">Measures</span>{% for m in c.measures.values() %}<span class="chip">{{ m.title }}</span>{% endfor %}</div>
+  </div>
+{% endfor %}
+</div>
+{% endblock %}
