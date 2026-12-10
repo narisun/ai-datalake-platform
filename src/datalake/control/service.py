@@ -8,7 +8,11 @@ from contextlib import contextmanager
 from pydantic import BaseModel
 
 from datalake.control.config import ConfigResolver
-from datalake.control.errors import ProcessDisabledError, ProcessNotRegisteredError
+from datalake.control.errors import (
+    ProcessBusyError,
+    ProcessDisabledError,
+    ProcessNotRegisteredError,
+)
 from datalake.control.model import FileStatus, IngestedFile, Process, RunStart
 from datalake.control.ports import Clock, ControlStore, IdGenerator
 
@@ -121,18 +125,36 @@ class Control:
         self._host = host
 
     @contextmanager
-    def start(self, process_name: str) -> Generator[RunContext]:
+    def start(self, process_name: str, exclusive: bool = False) -> Generator[RunContext]:
         """Begin a run of a registered process.
 
         Raises ProcessNotRegisteredError or ProcessDisabledError before anything is
         recorded. Otherwise the run is marked succeeded when the block ends, or failed
         if it raises.
+
+        An exclusive run never overlaps another run of the same process, wherever it
+        runs: if one is going, this raises ProcessBusyError, again before anything is
+        recorded. For processes that replace shared state, such as a lake table.
         """
         process = self._store.find_process(process_name)
         if process is None:
             raise ProcessNotRegisteredError(process_name)
         if not process.is_enabled:
             raise ProcessDisabledError(process_name)
+        if not exclusive:
+            with self._run(process) as context:
+                yield context
+            return
+        if not self._store.try_lock_process(process.process_id):
+            raise ProcessBusyError(process_name)
+        try:
+            with self._run(process) as context:
+                yield context
+        finally:
+            self._store.unlock_process(process.process_id)
+
+    @contextmanager
+    def _run(self, process: Process) -> Generator[RunContext]:
 
         run_id = self._ids.new_id()
         self._store.start_run(

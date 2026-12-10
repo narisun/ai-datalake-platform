@@ -258,3 +258,25 @@ def test_file_ledger_records_replaces_and_lists(store: InspectableStore) -> None
         "b.csv",
     ]
     assert store.list_ingested_files(other.process_id, None) == []
+
+
+# --- run locks ------------------------------------------------------------------------
+
+
+def test_a_run_lock_is_held_against_other_sessions_until_released() -> None:
+    url = os.environ.get("DL_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("set DL_TEST_DATABASE_URL to run against Postgres")
+    first, second = PostgresControlStore.connect(url), PostgresControlStore.connect(url)
+    try:
+        assert first.try_lock_process(41)
+        assert not second.try_lock_process(41)
+        assert second.try_lock_process(42)  # another process is free
+        first.unlock_process(41)
+        assert second.try_lock_process(41)
+        second.close()  # a session that ends, as a crashed run's does, lets go
+        assert first.try_lock_process(41)
+        assert first.try_lock_process(42)
+    finally:
+        first.close()
+        second.close()

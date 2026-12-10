@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}KPI catalog{% endblock %}
+{% block center %}
+{% include "_crumbs.html" %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">Framework</div>
+    <h1>KPI catalog</h1>
+    <p>{{ kpis }} KPIs in the framework; {{ live }} are calculated from Salesforce. The rest show the source system they are waiting for. {{ tiers["Core"] }} feed the 24 core KPIs on the <a href="/kpi">scorecard</a>; {{ tiers["Management"] }} are management measures and {{ tiers["Diagnostic"] }} diagnostic.</p>
+  </div>
+</div>
+<form class="filters" method="get" action="/kpi/catalog">
+  <label>Search
+    <input type="search" name="q" value="{{ q }}" placeholder="ID, name, definition or owner">
+  </label>
+  {% if pillar %}<input type="hidden" name="pillar" value="{{ pillar }}">{% endif %}
+  {% if src %}<input type="hidden" name="src" value="{{ src }}">{% endif %}
+  <button class="button primary" type="submit">Search</button>
+  <div class="field">Pillar
+    <div class="segmented">
+      <a href="?{{ {'q': q, 'src': src, 'tier': tier_filter} | urlencode }}" class="{{ 'on' if not pillar }}">All</a>
+      {% for p in pillars %}<a href="?{{ {'q': q, 'src': src, 'tier': tier_filter, 'pillar': p} | urlencode }}" class="{{ 'on' if p == pillar }}">{{ p }}</a>{% endfor %}
+    </div>
+  </div>
+  <div class="field">Source
+    <div class="segmented">
+      <a href="?{{ {'q': q, 'pillar': pillar, 'tier': tier_filter} | urlencode }}" class="{{ 'on' if not src }}">All</a>
+      <a href="?{{ {'q': q, 'pillar': pillar, 'tier': tier_filter, 'src': 'live'} | urlencode }}" class="{{ 'on' if src == 'live' }}">Calculated</a>
+      <a href="?{{ {'q': q, 'pillar': pillar, 'tier': tier_filter, 'src': 'missing'} | urlencode }}" class="{{ 'on' if src == 'missing' }}">Not connected</a>
+    </div>
+  </div>
+  <div class="field">Tier
+    <div class="segmented">
+      <a href="?{{ {'q': q, 'pillar': pillar, 'src': src} | urlencode }}" class="{{ 'on' if not tier_filter }}">All</a>
+      {% for t in ("Core", "Management", "Diagnostic") %}<a href="?{{ {'q': q, 'pillar': pillar, 'src': src, 'tier': t} | urlencode }}" class="{{ 'on' if t == tier_filter }}">{{ t }}</a>{% endfor %}
+    </div>
+  </div>
+  {% if tier_filter %}<input type="hidden" name="tier" value="{{ tier_filter }}">{% endif %}
+  {% if q or pillar or src or tier_filter %}<a class="clear" href="/kpi/catalog">Clear</a>{% endif %}
+</form>
+<div class="context-bar"><span>Showing {{ shown }} of {{ kpis }} KPIs</span></div>
+{% for p, rows in by_pillar if rows %}
+<section class="panel">
+  <div class="panel-header"><div><h2>{{ p }}</h2></div></div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>ID</th><th>Tier</th><th>KPI and component</th><th>Period</th><th>Owner</th><th class="num">Latest</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td class="id">{{ r.kpi_id }}</td>
+        {% set k = core_of(r.component_id) %}
+        <td>{{ tier(r.kpi_id) }}{% if k %}<span class="subtext"><a href="{{ core_link(k.key) }}">{{ k.number }} · {{ k.name }}</a></span>{% endif %}</td>
+        {% if r.source_status == "Live" %}
+        <td><a class="kpi-link" href="{{ link(r.component_id) }}">{{ r.component_name }}</a><span class="subtext">{{ r.kpi_name }}</span></td>
+        <td>{{ grains.get(r.grain, r.grain) }}</td><td>{{ r.owner }}</td>
+        <td class="num">{{ fmt(r.latest_value, r.unit) }}</td>
+        <td><span class="badge {{ css(r.latest_status or '') }}">{{ r.latest_status or "No data" }}</span></td>
+        {% else %}
+        <td><strong>{{ r.kpi_name }}</strong><span class="subtext">{{ r.definition }}</span></td>
+        <td>{{ grains.get(r.grain, r.grain) }}</td><td>{{ r.owner }}</td><td></td>
+        <td><span class="badge none">Source not connected</span><span class="subtext">{{ r.missing_source }}</span></td>
+        {% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% else %}
+<div class="panel"><div class="empty-note">No KPI matches this search.</div></div>
+{% endfor %}
+{% endblock %}

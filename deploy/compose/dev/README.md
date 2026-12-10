@@ -16,6 +16,8 @@ expose these ports beyond the host.
 | `opensearch` | OpenMetadata's search, and the agent's search index | 9200 |
 | `openmetadata` | The unified layer: tables, lineage, tests, pipelines, glossary | 8585 |
 | `airflow` | Scheduler and orchestrator, with the platform installed in its own environment | 8080 |
+| `cube` | Semantic layer (Cube Core): cubes over the dbt marts, queried as the viewer's role | 4000 |
+| `explorer` | The data explorer web app: browse the cubes with links | 8090 |
 | `azurite` | Azure storage emulator. Holds the `landing` container that files are dropped into | 10000 |
 | `tei-embed`, `tei-rerank` | Model services for search: one turns text into vectors, one re-orders results | internal |
 
@@ -95,6 +97,10 @@ How it behaves:
 - A file that cannot be loaded is rejected with a reason and recorded. The other files
   still load, but the run ends as failed, so the pipeline does not build on an
   incomplete load. The same bad file is not reported again until it changes.
+- Only one ingest runs at a time. One started while another is loading, such as the
+  02:00 nightly while you load by hand, stops at once with "already running
+  elsewhere" and changes nothing; Airflow retries it. Transform and index work the
+  same way. The lock is a Postgres advisory lock, so a run that crashes releases it.
 
 ## Transforming
 
@@ -208,6 +214,103 @@ $A /opt/datalake/venv/bin/python /opt/datalake/dev/scenarios_agent.py   # 9 chec
 
 The model services use small models (`bge-small-en-v1.5`, `bge-reranker-base`) so the
 stack fits a laptop. The first start downloads them (about 1.5 GB).
+
+## Cubes and the data explorer (spike)
+
+`cube` runs Cube Core, the semantic layer: measures, dimensions and hierarchies over the
+dbt marts. Open http://localhost:8090 for the explorer, choose a role, and click down
+from year to quarter to month, or from country to customer to the customer's page.
+Every view is its own URL, for example:
+
+```
+/cube/fct_orders?by=ordered_at:month&cut=ordered_at:2026|ordered_at:2026-Q4
+/cube/fct_orders?by=customer_id&cut=country:GB
+/cube/fct_orders/rows?cut=customer_id:1          the orders behind a view
+/entity/dim_customer/1                           one customer and their facts
+```
+
+- **Definitions stay in dbt.** A mart becomes a cube when its YAML has a `meta.cube`
+  block (measures, joins, hierarchies); every column becomes a dimension. The
+  pipeline's `cube_model` task writes Cube's model from the dbt manifest and
+  `access.yml`, and Cube picks up the new model without a restart.
+- **Queries run as the viewer's role.** Cube signs in to Trino as `svc_datalake` and
+  queries as `role_<name>` (`cube/cube.py`), so Trino's rules apply, masks included.
+  Cube's own access policies, generated from `access.yml`, only decide which
+  measures and dimensions each role is offered.
+- **No pre-aggregations.** They would serve data from Cube's own store, outside
+  Trino's rules. Not needed at this data size.
+- **The role picker is for development only.** With Entra sign-in, the role comes
+  from the user's token.
+- **A fact can be sliced by its dimensions.** A fact's view offers the attributes of
+  every dimension it joins to, named `<cube>.<attribute>`
+  (`/cube/fct_order_lines?by=dim_member.state`); Cube writes the join. A hierarchy
+  may drill through them: region, state, city, then the member.
+
+### The membership demo: a large Salesforce dataset
+
+`scripts/crm_demo.py` makes a Salesforce CRM export for a made-up nonprofit that sells
+medical IDs and annual memberships with a 24/7 emergency line, and raises donations:
+60,000 members over six years across Account (person accounts and partner
+organizations), Product2, Campaign, Opportunity (orders, donations, partnerships and
+planned-gift referrals), OpportunityLineItem (with returns), custom Membership__c and
+Payment_Attempt__c, Case (calls, with answer times and quality fields) and
+CampaignMember. It is the same every time it runs, and it plants a few incidents in
+autumn 2026 for the KPI monitor to find (below). Load it:
+
+```
+docker compose exec airflow /opt/datalake/venv/bin/python /opt/datalake/dev/crm_demo.py
+docker compose exec airflow dl ingest      # about 15 minutes, once; then "unchanged"
+docker compose exec airflow python /opt/datalake/dev/run_nightly.py
+```
+
+dbt turns it into a star schema in `analytics_marts`: dimensions `dim_member`,
+`dim_product`, `dim_campaign` and `dim_partner`, and facts `fct_order_lines`,
+`fct_member_orders`, `fct_memberships`, `fct_payment_attempts`, `fct_donations`,
+`fct_cases`, `fct_campaign_responses`, `fct_partner_opportunities` and
+`fct_planned_gift_referrals`. Things to try, as each of
+`analyst_membership`, `service_membership` and `clinical_membership`:
+
+- Sales by product range, then region, state and city: `/cube/fct_order_lines?by=dim_product.family`
+- Renewal rate by plan, then by member segment: `/cube/fct_memberships?by=plan`
+- Emergency calls by condition (the clinical role only sees conditions):
+  `/cube/fct_cases?by=dim_member.primary_condition&cut=case_type:Emergency call`
+- Response rate by campaign type: `/cube/fct_campaign_responses?by=dim_campaign.campaign_type`
+- One member and everything about them: open any member from a view.
+
+The analyst sees no names; member services see names with masked email and phone;
+the clinical role sees the condition as well. Trino enforces all three.
+
+### KPI monitor
+
+The KPIs of the MAF KPI framework (91 KPIs in Grow, Retain, Serve and Donations) are
+defined once, in `dbt/seeds/kpi_register.csv`: unit, reporting period, which way is
+good, baseline (median of the previous 13 periods, same period last year, or a
+target), tolerance, minimum sample, owner and definition. 64 of them can be calculated
+from Salesforce; the other 27 are listed as "Source not connected" with the system they
+need (web analytics, ad platforms, inventory, telephony uptime, the member dashboard and
+so on).
+
+- `models/marts/kpi/kpi_values_*.sql` calculate each KPI for every complete week, month
+  or quarter, overall and for each segment of the eight shared dimensions (member type,
+  plan and funding, lifecycle, channel, product, geography, partner and program,
+  engagement and value). The `kpi()` macro in `macros/kpi.sql` does the grouping.
+- `kpi_results` judges each value against its baseline: Alert (beyond tolerance by more
+  than half, or any breach of an "immediate" KPI such as emergency answer times and
+  payment declines), Watch (a smaller breach, or three adverse periods in a row), On
+  track, or not assessed (no data, sample too small, no baseline yet).
+- `kpi_catalog` is the register with each KPI's latest result.
+
+The explorer shows them at `/kpi` (pillar by segment heatmap, with exceptions and
+coverage, and the ranked exceptions), `/kpi/catalog` (all 91), and a page per KPI with
+its trend against the baseline band, every segment's latest value and a link to the
+records behind it. Set `--vars '{kpi_as_of: date '2026-12-01'}'` on dbt to judge as of
+another day.
+
+The generated data has these incidents for the monitor to find: card processor declines
+(9 to 29 November 2026), slow emergency answering in the South (from 12 October), a
+carrier problem delaying deliveries in the West (from 2 November), donation asks
+dropping in the Midwest (from 7 September), renewals falling in the Northeast (from
+July), and returns of titanium IDs (from September).
 
 ## What is a stand-in
 

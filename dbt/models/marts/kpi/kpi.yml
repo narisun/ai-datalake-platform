@@ -1,0 +1,218 @@
+version: 2
+
+# The MAF KPI framework: 91 KPIs in four pillars (Grow, Retain, Serve, Donations), each
+# defined once in seeds/kpi_register.csv and calculated here, by period and by the eight
+# shared dimensions, then judged against a baseline (kpi_results). See macros/kpi.sql.
+
+models:
+  - name: kpi_member_context
+    description: >
+      Working table: what the KPIs need to know about each person to place them in the shared dimensions (region, member type, acquisition channel, partner program, value band, first plan date).
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: member_id
+        data_tests: [unique, not_null]
+
+  - name: kpi_member_terms
+    description: >
+      Working table: membership terms with the day coverage really ended and the member's next term, for "active on a date" and renewal questions.
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: membership_id
+        data_tests: [unique, not_null]
+
+  - name: kpi_member_months
+    description: >
+      Working table: one row per member per month they began with active coverage, with whether they were still covered at the month's end and their recurring fees at both ends.
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+
+  - name: kpi_values_grow_members
+    description: "Working table: Grow KPI values about members (acquisition, email, plan take-up, partner enrolment), from events."
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+
+  - name: kpi_values_grow_products
+    description: "Working table: Grow KPI values about product sales, forecast and seasonality, from events."
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+
+  - name: kpi_values_grow_forecast
+    description: "Working table: Grow KPI values across weeks (top-five share, demand forecast and its accuracy, seasonal index)."
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+
+  - name: kpi_values_retain_base
+    description: "Working table: Retain KPI values calculated directly from events."
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+
+  - name: kpi_values_grow
+    description: "Working table: Grow KPI values by period and segment."
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+
+  - name: kpi_values_retain
+    description: "Working table: Retain KPI values by period and segment."
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+
+  - name: kpi_values_serve
+    description: "Working table: Serve KPI values by period and segment."
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+
+  - name: kpi_values_donations
+    description: "Working table: Donations KPI values by period and segment."
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+
+  - name: kpi_values
+    description: >
+      Every live KPI component's value for each complete reporting period, overall and by segment of each shared dimension.
+    config:
+      materialized: view
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+
+  - name: kpi_results
+    description: >
+      The monitoring layer: each KPI value by period and segment against its baseline and tolerance, with a status (On track, Watch, Alert, No data, Suppressed or Not assessed), the signal behind an exception and how it is notified.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+        cube:
+          title: KPI results
+          primary_key: result_id
+          refresh_every: 1 hour
+          measures:
+            - {name: results, type: count, title: Results}
+            - {name: exceptions, type: sum, sql: is_exception, title: Exceptions}
+          hierarchies:
+            - {name: kpis, title: KPIs, levels: [pillar, kpi_id, component_id]}
+            - {name: status, title: Status, levels: [status, pillar, kpi_id]}
+    columns:
+      - {name: result_id, data_type: varchar, description: "Component, period start, dimension and segment.", data_tests: [unique, not_null]}
+      - {name: component_id, data_type: varchar, description: "KPI component, such as R2.renewal_rate."}
+      - {name: kpi_id, data_type: varchar, description: "KPI number in the framework, such as R2."}
+      - {name: pillar, data_type: varchar, description: "Grow, Retain, Serve or Donations."}
+      - {name: kpi_name, data_type: varchar, description: "KPI name."}
+      - {name: component_name, data_type: varchar, description: "What this component measures."}
+      - {name: unit, data_type: varchar, description: "count, currency, percent, ratio, multiple, seconds, minutes, days, months or score."}
+      - {name: grain, data_type: varchar, description: "Reporting period: W (week), M (month) or Q (quarter)."}
+      - {name: period_start, data_type: date, description: "First day of the period."}
+      - {name: period_end, data_type: date, description: "Last day of the period."}
+      - {name: dimension, data_type: varchar, description: "All, or the shared dimension the segment belongs to."}
+      - {name: segment, data_type: varchar, description: "All, or the segment, such as Northeast."}
+      - {name: value, data_type: double, description: "The value. Percentages are fractions (0.91 is 91%)."}
+      - {name: baseline, data_type: double, description: "What the value is compared with."}
+      - {name: lower_limit, data_type: double, description: "Lowest value within tolerance, where lower is adverse."}
+      - {name: upper_limit, data_type: double, description: "Highest value within tolerance, where higher is adverse."}
+      - {name: numerator, data_type: double, description: "Numerator of a rate, or the total."}
+      - {name: denominator, data_type: double, description: "Denominator of a rate."}
+      - {name: sample_size, data_type: bigint, description: "Records behind the value."}
+      - {name: status, data_type: varchar, description: "On track, Watch, Alert, No data, Suppressed or Not assessed."}
+      - {name: signal, data_type: varchar, description: "For an exception: Threshold breach or Trend break."}
+      - {name: notification, data_type: varchar, description: "Critical (routed immediately), Alert (next digest) or Watch (weekly view)."}
+      - {name: severity, data_type: integer, description: "3 Alert, 2 Watch, 1 On track, 0 not assessed."}
+      - {name: is_exception, data_type: integer, description: "1 for Alert or Watch."}
+      - {name: breach_in_tolerances, data_type: double, description: "How far beyond the band, in tolerances."}
+      - {name: is_latest, data_type: integer, description: "1 for the component's latest complete period."}
+
+  - name: kpi_catalog
+    description: >
+      The 91 KPIs of the MAF framework with their definitions, owners and monitoring settings, and each live component's latest overall result. KPIs whose source system is not connected are listed with no value.
+    config:
+      tags: [internal]
+      contract:
+        enforced: true
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+        cube:
+          title: KPI catalog
+          primary_key: component_id
+          refresh_every: 1 hour
+          label: component_name
+          measures:
+            - {name: components, type: count, title: Components}
+            - {name: kpis, type: count_distinct, sql: kpi_id, title: KPIs}
+          hierarchies:
+            - {name: kpis, title: KPIs, levels: [pillar, kpi_id, component_id]}
+            - {name: coverage, title: Coverage, levels: [source_status, pillar, kpi_id]}
+    columns:
+      - {name: component_id, data_type: varchar, description: "KPI component; the KPI number when it has no live components.", data_tests: [unique, not_null]}
+      - {name: kpi_id, data_type: varchar, description: "KPI number."}
+      - {name: pillar, data_type: varchar, description: "Grow, Retain, Serve or Donations."}
+      - {name: kpi_name, data_type: varchar, description: "KPI name."}
+      - {name: component_name, data_type: varchar, description: "What this component measures."}
+      - {name: unit, data_type: varchar, description: "Unit of the value."}
+      - {name: grain, data_type: varchar, description: "Reporting period: W, M or Q."}
+      - {name: direction, data_type: varchar, description: "higher, lower or range is favourable; none for informational values."}
+      - {name: baseline_method, data_type: varchar, description: "median13 (previous 13 periods), prior_year, target or none."}
+      - {name: tolerance, data_type: double, description: "Allowed adverse movement."}
+      - {name: tolerance_kind, data_type: varchar, description: "pp (percentage points), pct (percent of baseline) or abs (the value's own unit)."}
+      - {name: source_status, data_type: varchar, description: "Live, or Source not connected."}
+      - {name: missing_source, data_type: varchar, description: "For a KPI not yet live, the system it needs."}
+      - {name: owner, data_type: varchar, description: "The department that owns the KPI."}
+      - {name: definition, data_type: varchar, description: "How it is calculated."}
+      - {name: drill, data_type: varchar, description: "The explorer view of the records behind it."}
+      - {name: latest_period, data_type: date, description: "Start of the latest complete period."}
+      - {name: latest_value, data_type: double, description: "Latest overall value."}
+      - {name: latest_baseline, data_type: double, description: "Its baseline."}
+      - {name: latest_status, data_type: varchar, description: "Its status."}

@@ -41,6 +41,14 @@ with DAG(
             f"--out {WORK}/trino-rules.json"
         ),
     )
+    # The semantic layer's model follows the dbt build and the access policy.
+    cube_model = BashOperator(
+        task_id="cube_model",
+        bash_command=(
+            "dl exec cube-model -- dl cube-model --policy /opt/datalake/dbt/access.yml "
+            f"--manifest {WORK}/target/manifest.json --out {WORK}/cube/model/model.yml"
+        ),
+    )
     catalog_trino = BashOperator(task_id="catalog_trino", bash_command=catalog("trino"))
     catalog_dbt = BashOperator(task_id="catalog_dbt", bash_command=catalog("dbt"))
     # The agent searches what the catalog holds, so the index follows the catalog.
@@ -58,5 +66,5 @@ with DAG(
         ),
     )
 
-    ingest >> transform >> [access_rules, catalog_trino]
+    ingest >> transform >> [access_rules, cube_model, catalog_trino]
     catalog_trino >> catalog_dbt >> [catalog_airflow, index]

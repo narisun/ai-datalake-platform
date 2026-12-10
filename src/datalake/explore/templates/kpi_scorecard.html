@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Core scorecard{% endblock %}
+{% block center %}
+{% include "_crumbs.html" %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">KPI monitor</div>
+    <h1>Core scorecard</h1>
+    <p>The {{ core_total }} KPIs leadership reads, each judged in its latest complete period against its own baseline and tolerance. Select a pillar or a KPI to drill down; the browser's back button steps back up.</p>
+  </div>
+</div>
+<div class="context-bar">
+  <div class="counts">
+    <span class="badge alert">{{ counts["Alert"] }} Alert</span>
+    <span class="badge watch">{{ counts["Watch"] }} Watch</span>
+    <span class="badge ok">{{ counts["On track"] }} On track</span>
+    <span class="badge none">{{ counts["Not measured"] + counts["No data"] }} not yet measured</span>
+  </div>
+  <span>{{ core_total }} core KPIs · {{ kpi_total }} catalogued · <a href="/kpi/catalog">KPI catalog</a></span>
+</div>
+
+{% for p in pillars %}
+<section class="pillar-block" aria-labelledby="pillar-{{ p.pillar }}">
+  <header>
+    <h2 id="pillar-{{ p.pillar }}"><a href="{{ p.url }}">{{ p.pillar }} ›</a></h2>
+    <p>{{ p.blurb }} · {{ p.views | length }} KPIs</p>
+    <span class="badge {{ p.css }}">{{ p.status }}</span>
+  </header>
+  {% for group, views in p.groups %}
+  <div class="group-name">{{ group }}</div>
+  <div class="tiles">{% for v in views %}{% include "_tile.html" %}{% endfor %}</div>
+  {% endfor %}
+</section>
+{% endfor %}
+
+<section class="panel" aria-labelledby="attention-title">
+  <div class="panel-header"><div><h2 id="attention-title">Needs attention on the scorecard</h2>
+  <p>Core measures in Alert or Watch overall: alerts first, then the furthest beyond tolerance.</p></div></div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Status</th><th>Core KPI</th><th>Measure</th><th>Period</th><th class="num">Value</th><th class="num">Baseline</th><th>Signal</th></tr></thead>
+    <tbody>
+    {% for r in attention %}{% set k = core_of(r.component_id) %}
+      <tr>
+        <td><span class="badge {{ css(r.status) }}">{{ r.notification or r.status }}</span></td>
+        <td>{% if k %}<a href="{{ core_link(k.key) }}">{{ k.number }} · {{ k.name }}</a>{% endif %}</td>
+        <td><a class="kpi-link" href="{{ link(r.component_id) }}">{{ r.component_name }}</a><span class="subtext">{{ r.kpi_id }} · {{ r.kpi_name }}</span></td>
+        <td>{{ period(r.period_start, r.grain) }}</td>
+        <td class="num">{{ fmt(r.value, r.unit) }}</td>
+        <td class="num">{{ fmt(r.baseline, r.unit) }}</td>
+        <td class="muted">{{ r.signal or "" }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="empty-note">Every core measure is on track overall.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="panel" aria-labelledby="beneath-title">
+  <div class="panel-header"><div><h2 id="beneath-title">Beneath the scorecard</h2>
+  <p>Management and diagnostic measures that their owners watch. {{ beneath_total }} are in Alert or Watch overall{% if beneath_total > beneath | length %}; the {{ beneath | length }} most severe are shown{% endif %}.</p></div></div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Status</th><th>Measure</th><th>Explains</th><th>Period</th><th class="num">Value</th><th class="num">Baseline</th></tr></thead>
+    <tbody>
+    {% for r in beneath %}{% set k = core_of(r.component_id) %}
+      <tr>
+        <td><span class="badge {{ css(r.status) }}">{{ r.notification or r.status }}</span></td>
+        <td><a class="kpi-link" href="{{ link(r.component_id) }}">{{ r.component_name }}</a><span class="subtext">{{ r.kpi_id }} · {{ tier(r.kpi_id) }}</span></td>
+        <td>{% if k %}<a href="{{ core_link(k.key) }}">{{ k.number }} · {{ k.name }}</a>{% else %}<span class="muted">{{ r.pillar }}</span>{% endif %}</td>
+        <td>{{ period(r.period_start, r.grain) }}</td>
+        <td class="num">{{ fmt(r.value, r.unit) }}</td>
+        <td class="num">{{ fmt(r.baseline, r.unit) }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="empty-note">Nothing beneath the scorecard needs attention.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}

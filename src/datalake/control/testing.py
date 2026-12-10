@@ -22,7 +22,10 @@ _CONFIG_KEY = re.compile(r"[a-z][a-z0-9_]*")
 
 
 class InMemoryControlStore:
-    def __init__(self) -> None:
+    def __init__(self, locks: set[int] | None = None) -> None:
+        """Pass one `locks` set to several stores to have them act as sessions of one
+        database, competing for run locks."""
+        self.locks: set[int] = locks if locks is not None else set()
         self._processes: dict[str, Process] = {}
         self._config: dict[tuple[int | None, str], str] = {}
         self._history: list[tuple[str, str, str | None, str | None, str]] = []
@@ -30,6 +33,17 @@ class InMemoryControlStore:
         self._steps: dict[int, dict[str, Any]] = {}
         self._watermarks: dict[tuple[int, str], str] = {}
         self._files: dict[tuple[int, str, str], IngestedFile] = {}
+
+    # Exclusive runs
+
+    def try_lock_process(self, process_id: int) -> bool:
+        if process_id in self.locks:
+            return False
+        self.locks.add(process_id)
+        return True
+
+    def unlock_process(self, process_id: int) -> None:
+        self.locks.discard(process_id)
 
     # Processes
 

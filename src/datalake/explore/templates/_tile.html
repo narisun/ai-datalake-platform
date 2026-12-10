@@ -1,0 +1,14 @@
+{% set head = v.headline.result if v.headline else none %}
+<a class="tile {{ v.css }}" href="{{ v.url }}">
+  <div class="top"><span class="name"><span class="num-id">{{ v.kpi.number }}</span>{{ v.kpi.name }}</span><span class="badge {{ v.css }}">{{ v.status }}</span></div>
+  {% if head %}
+  <div class="value">{{ fmt(head.value, head.unit) }}</div>
+  <div class="label">{{ v.headline.name }} · {{ period(head.period_start, head.grain) }}</div>
+  {% elif v.status == "Not measured" %}
+  <div class="value">—</div>
+  <div class="label">{% if v.missing %}Waiting for {{ v.missing | join(", ") }}{% else %}New measure, not yet calculated{% endif %}</div>
+  {% else %}
+  <div class="value">—</div><div class="label">No result in the latest period</div>
+  {% endif %}
+  <div class="bottom"><span>{{ v.assessed }}/{{ v.measures | length }} measures assessed{% if v.exceptions %} · {{ v.exceptions }} exception{{ "" if v.exceptions == 1 else "s" }}{% endif %}</span>{{ v.spark | safe }}</div>
+</a>

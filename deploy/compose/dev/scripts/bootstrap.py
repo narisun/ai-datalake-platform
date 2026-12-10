@@ -36,6 +36,8 @@ PROCESSES = {
     "catalog-sync": "Refresh OpenMetadata from Trino, dbt and Airflow",
     "index": "Keep the agent's search index in step with the catalog",
     "agent": "Searches and questions asked through the platform",
+    "cube-model": "Write the semantic layer's model from dbt and the access policy",
+    "explore": "The data explorer web app",
 }
 
 CONFIG = {
@@ -57,6 +59,8 @@ CONFIG = {
     "opensearch_url": "http://opensearch:9200",
     "embed_url": "http://tei-embed",
     "rerank_url": "http://tei-rerank",
+    "cube_url": "http://cube:4000",
+    "cube_api_secret": "${secret:cube-api-secret}",
     # The agent signs in to Trino as the platform's account and acts as the asker's role.
     "agent_trino_password": "${secret:trino-app-password}",
     "anthropic_api_key": "${secret:anthropic-api-key}",
@@ -174,6 +178,16 @@ def openmetadata() -> None:
         },
     )
     put(
+        "domains",
+        {
+            "name": "membership",
+            "displayName": "Membership",
+            "domainType": "Aggregate",
+            "description": "Members, their medical IDs and memberships, service cases, "
+            "campaigns and donations (Salesforce CRM).",
+        },
+    )
+    put(
         "glossaries",
         {"name": "Business", "displayName": "Business", "description": "Business terms."},
     )
@@ -195,7 +209,34 @@ def openmetadata() -> None:
             "synonyms": ["sale", "purchase"],
         },
     )
+    for name, description, synonyms in (
+        (
+            "Member",
+            "A person who has bought a medical ID and a membership, now or in the past.",
+            ["member", "subscriber"],
+        ),
+        (
+            "Membership",
+            "One year of the member service: the 24/7 emergency line and the member's "
+            "health record. Renewed yearly.",
+            ["plan", "subscription"],
+        ),
+        ("Donation", "A gift to the organisation.", ["gift", "contribution"]),
+    ):
+        put(
+            "glossaryTerms",
+            {
+                "name": name,
+                "glossary": "Business",
+                "description": description,
+                "synonyms": synonyms,
+            },
+        )
     put("teams", {"name": "sales-data", "displayName": "Sales Data", "teamType": "Group"})
+    put(
+        "teams",
+        {"name": "membership-data", "displayName": "Membership Data", "teamType": "Group"},
+    )
 
     write_workflows(token)
     secrets_dir = Path(os.environ["DL_SECRETS_DIR"])

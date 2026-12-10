@@ -27,8 +27,11 @@ _METADATA = (
     ("_loaded_at", "timestamp(6) with time zone"),
     ("_run_id", "varchar"),
 )
-_MAX_BATCH_ROWS = 1000
-_MAX_BATCH_CHARS = 400_000  # well under Trino's default query length limit
+# Each statement is one Iceberg commit, and the commit is most of its cost, so the
+# batches are as large as Trino's default query length limit (1,000,000 characters)
+# safely allows. Statements run one at a time: concurrent commits to one table conflict.
+_MAX_BATCH_ROWS = 10_000
+_MAX_BATCH_CHARS = 900_000
 
 
 class UnsafeNameError(DatalakeError):

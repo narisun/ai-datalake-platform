@@ -1,0 +1,304 @@
+version: 2
+
+sources:
+  - name: salesforce
+    description: >
+      Salesforce CRM, loaded by the ingest process from the weekly Data Export: one
+      table per object, each replaced in full by the newest export. Every value is
+      text, exactly as exported.
+    schema: raw
+    config:
+      loaded_at_field: _loaded_at
+      # Exports are weekly. A late export is worth a warning, not a stopped pipeline.
+      freshness:
+        warn_after: {count: 8, period: day}
+    tables:
+      - name: sf_account
+        description: "Accounts: person accounts (members and buyers) and partner organizations."
+      - name: sf_product
+        description: "Products (Product2)."
+      - name: sf_campaign
+        description: "Campaigns."
+      - name: sf_opportunity
+        description: "Opportunities: orders and donations."
+      - name: sf_opportunity_line_item
+        description: "Opportunity line items."
+      - name: sf_membership
+        description: "Membership terms (custom object Membership__c)."
+      - name: sf_case
+        description: "Service cases."
+      - name: sf_campaign_member
+        description: "Campaign members."
+      - name: sf_payment_attempt
+        description: "Renewal payment attempts (custom object Payment_Attempt__c)."
+
+models:
+  - name: stg_sf_accounts
+    description: >
+      Members (Salesforce person accounts), typed. Holds personal and health data. A row with a missing last name or a malformed value has a reject_reason.
+    config:
+      tags: [restricted]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: member_id
+        data_tests: [unique, not_null]
+      - name: contact_id
+      - name: first_name
+      - name: last_name
+      - name: email
+      - name: phone
+      - name: birth_date
+      - name: gender
+      - name: city
+      - name: state
+      - name: postal_code
+      - name: country
+      - name: segment
+      - name: primary_condition
+      - name: preferred_channel
+      - name: created_at
+      - name: is_deleted
+      - name: reject_reason
+      - name: source_file
+      - name: loaded_at
+  - name: stg_sf_products
+    description: >
+      Products (Product2), typed.
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]
+      - name: product_name
+      - name: product_code
+      - name: family
+      - name: category
+      - name: material
+      - name: list_price
+      - name: standard_cost
+      - name: is_active
+      - name: reject_reason
+      - name: source_file
+      - name: loaded_at
+  - name: stg_sf_campaigns
+    description: >
+      Campaigns, typed.
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: campaign_id
+        data_tests: [unique, not_null]
+      - name: campaign_name
+      - name: campaign_type
+      - name: goal
+      - name: status
+      - name: start_date
+      - name: end_date
+      - name: budgeted_cost
+      - name: actual_cost
+      - name: reject_reason
+      - name: source_file
+      - name: loaded_at
+  - name: stg_sf_opportunities
+    description: >
+      Opportunities, typed: orders, donations, partnerships and planned gift referrals, told apart by record_type. For a partnership, member_id holds the partner organization's account id.
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: opportunity_id
+        data_tests: [unique, not_null]
+      - name: member_id
+      - name: record_type
+      - name: opportunity_type
+      - name: stage
+      - name: is_won
+      - name: close_date
+      - name: amount
+      - name: campaign_id
+      - name: lead_source
+      - name: sales_channel
+      - name: gift_type
+      - name: promised_on
+      - name: shipped_on
+      - name: delivered_on
+      - name: is_backordered
+      - name: engraving_review_reason
+      - name: created_at
+      - name: reject_reason
+      - name: source_file
+      - name: loaded_at
+  - name: stg_sf_opportunity_line_items
+    description: >
+      Order lines (OpportunityLineItem), typed.
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: order_line_id
+        data_tests: [unique, not_null]
+      - name: opportunity_id
+      - name: product_id
+      - name: quantity
+      - name: unit_price
+      - name: discount_pct
+      - name: total_price
+      - name: returned_quantity
+      - name: return_type
+      - name: return_reason
+      - name: refunded_amount
+      - name: reject_reason
+      - name: source_file
+      - name: loaded_at
+  - name: stg_sf_memberships
+    description: >
+      Membership terms (Membership__c), typed. One row per annual term.
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: membership_id
+        data_tests: [unique, not_null]
+      - name: membership_number
+      - name: member_id
+      - name: plan
+      - name: starts_on
+      - name: ends_on
+      - name: annual_fee
+      - name: status
+      - name: auto_renew
+      - name: previous_membership_id
+      - name: cancellation_reason
+      - name: cancelled_on
+      - name: enrollment_channel
+      - name: partner_id
+      - name: funding_source
+      - name: sponsor_program
+      - name: renewal_route
+      - name: reject_reason
+      - name: source_file
+      - name: loaded_at
+  - name: stg_sf_cases
+    description: >
+      Member service cases, typed.
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: case_id
+        data_tests: [unique, not_null]
+      - name: case_number
+      - name: member_id
+      - name: case_type
+      - name: origin
+      - name: priority
+      - name: status
+      - name: is_escalated
+      - name: opened_at
+      - name: closed_at
+      - name: csat_score
+      - name: direction
+      - name: answer_seconds
+      - name: is_abandoned
+      - name: handle_minutes
+      - name: first_contact_resolved
+      - name: qa_score
+      - name: info_handoff_seconds
+      - name: is_qa_reviewed
+      - name: has_critical_defect
+      - name: is_solicitation_eligible
+      - name: was_donation_solicited
+      - name: membership_id
+      - name: reject_reason
+      - name: source_file
+      - name: loaded_at
+  - name: stg_sf_campaign_members
+    description: >
+      Campaign members, typed.
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: campaign_member_id
+        data_tests: [unique, not_null]
+      - name: campaign_id
+      - name: contact_id
+      - name: status
+      - name: has_responded
+      - name: responded_on
+      - name: added_at
+      - name: reject_reason
+      - name: source_file
+      - name: loaded_at
+  - name: stg_sf_partners
+    description: >
+      Partner organizations (business accounts), typed: Regional Centers, county CLTS programs, law enforcement LEAP sponsors and affiliates. Prospects that never signed are included.
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: partner_id
+        data_tests: [unique, not_null]
+      - name: partner_name
+      - name: partner_type
+      - name: program
+      - name: city
+      - name: state
+      - name: created_at
+      - name: is_deleted
+      - name: reject_reason
+      - name: source_file
+      - name: loaded_at
+  - name: stg_sf_payment_attempts
+    description: >
+      Renewal payment attempts, typed. An obligation (the term that came due) can have several attempts.
+    config:
+      tags: [internal]
+      meta:
+        owner: membership-data
+        openmetadata:
+          domain: membership
+    columns:
+      - name: payment_attempt_id
+        data_tests: [unique, not_null]
+      - name: membership_id
+      - name: member_id
+      - name: attempt_number
+      - name: attempted_at
+      - name: amount
+      - name: payment_method
+      - name: route
+      - name: result
+      - name: decline_reason
+      - name: reject_reason
+      - name: source_file
+      - name: loaded_at

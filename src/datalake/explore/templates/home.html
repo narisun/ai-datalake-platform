@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Data explorer{% endblock %}
+{% block crumbs %}<strong>Data explorer</strong>{% endblock %}
+{% block center %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">Data explorer</div>
+    <h1>Cubes</h1>
+    <p>What {{ role }} may explore. Every number is queried as <strong>{{ role }}</strong>, so Trino's rules decide what you see: hidden columns, masked values and denied tables stay hidden here too.</p>
+  </div>
+</div>
+<ol class="how" aria-label="How to explore">
+  <li>Open a cube to see its measures grouped by its first level, such as year or region.</li>
+  <li>Select a value to drill one level down. The filters you build up are listed above the table.</li>
+  <li>Group by any other attribute, or switch measures on and off, without losing the filters.</li>
+  <li>Show the rows behind any view, and open a member, such as a customer, to see everything about it.</li>
+</ol>
+{% if not cubes %}<div class="panel"><div class="empty-note">This role may see no cubes.</div></div>{% endif %}
+<div class="cube-grid">
+{% for c in cubes %}
+  <a class="cube-card" href="/cube/{{ c.name }}">
+    <h3>{{ c.title }}</h3>
+    {% if c.description %}<p>{{ c.description }}</p>{% endif %}
+    <div class="tags">{% for m in c.measures.values() %}<span class="tag">{{ m.title }}</span>{% endfor %}</div>
+  </a>
+{% endfor %}
+</div>
+{% endblock %}

@@ -34,7 +34,7 @@ async def test_reference_project_parses_and_every_model_is_tagged(manifest_path:
     manifest = read_manifest(manifest_path)
     models = {d.name: d for d in manifest.datasets if d.urn.startswith("model.")}
 
-    assert set(models) == {
+    sales = {
         "stg_orders",
         "stg_customers",
         "rejected_rows",
@@ -44,7 +44,48 @@ async def test_reference_project_parses_and_every_model_is_tagged(manifest_path:
         "fct_orders",
         "agg_daily_revenue",
     }
-    assert all(model.domain == "sales" for model in models.values())
+    salesforce = {"accounts", "products", "campaigns", "opportunities"}
+    salesforce |= {"opportunity_line_items", "memberships", "cases", "campaign_members"}
+    salesforce |= {"partners", "payment_attempts"}
+    membership = {f"stg_sf_{name}" for name in salesforce} | {
+        "member",
+        "product",
+        "campaign",
+        "member_order",
+        "member_order_line",
+        "donation",
+        "membership",
+        "service_case",
+        "campaign_response",
+        "dim_member",
+        "dim_product",
+        "dim_campaign",
+        "fct_order_lines",
+        "fct_memberships",
+        "fct_donations",
+        "fct_cases",
+        "fct_campaign_responses",
+        "partner",
+        "partner_opportunity",
+        "planned_gift_referral",
+        "payment_attempt",
+        "dim_partner",
+        "fct_member_orders",
+        "fct_payment_attempts",
+        "fct_partner_opportunities",
+        "fct_planned_gift_referrals",
+    }
+    kpi = {"kpi_member_context", "kpi_member_terms", "kpi_member_months", "kpi_values"}
+    kpi |= {f"kpi_values_{pillar}" for pillar in ("grow", "retain", "serve", "donations")}
+    kpi |= {"kpi_values_grow_members", "kpi_values_grow_products", "kpi_values_grow_forecast"}
+    kpi |= {"kpi_values_retain_base"}
+    kpi |= {"kpi_results", "kpi_catalog"}
+    membership |= kpi
+    assert set(models) == sales | membership
+    assert all(models[name].domain == "sales" for name in sales)
+    assert all(models[name].domain == "membership" for name in membership)
+    condition = next(c for c in models["dim_member"].columns if c.name == "primary_condition")
+    assert condition.classification is Classification.RESTRICTED
     assert models["stg_customers"].classification is Classification.CONFIDENTIAL
     email = next(c for c in models["dim_customer"].columns if c.name == "email")
     assert email.classification is Classification.CONFIDENTIAL
@@ -94,9 +135,20 @@ async def test_cli_generates_trino_rules_for_the_reference_project(
         {"name": "email", "allow": False},
     ]
 
+    def hidden(role: str, table: str) -> set[str]:
+        rule = next(r for r in tables if r.get("user") == role and r["table"] == table)
+        return {c["name"] for c in rule.get("columns", []) if not c.get("allow", True)}
+
+    # Health data is for the clinical role only; personal data not for the analyst.
+    assert {"full_name", "email", "phone", "primary_condition"} <= hidden(
+        "role_analyst_membership", "dim_member"
+    )
+    assert hidden("role_service_membership", "dim_member") == {"primary_condition"}
+    assert hidden("role_clinical_membership", "dim_member") == set()
+
 
 async def test_reference_project_passes_the_tag_check(
     manifest_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["check-tags", "--manifest", str(manifest_path)]) == 0
-    assert "8 model(s) checked, all tagged correctly" in capsys.readouterr().out
+    assert "58 model(s) checked, all tagged correctly" in capsys.readouterr().out

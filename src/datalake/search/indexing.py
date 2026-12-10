@@ -53,7 +53,7 @@ async def run_index(
     Removal matters as much as writing: a table that was dropped, retagged to a higher
     classification or moved out of a domain or into a hidden schema must stop being findable.
     """
-    with control.start(PROCESS) as run:
+    with control.start(PROCESS, exclusive=True) as run:
         dependencies = build(run.config(SearchSettings))
 
         with run.step("read_catalog") as step:

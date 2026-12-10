@@ -12,6 +12,14 @@ models:
         openmetadata:
           domain: sales
           glossary: ["Business.Customer"]
+        # Makes this model a cube in the semantic layer (see datalake.semantic).
+        cube:
+          title: Customers
+          primary_key: customer_id
+          measures:
+            - {name: customers, type: count, title: Customers}
+          hierarchies:
+            - {name: geography, title: Geography, levels: [country, customer_id]}
     columns:
       - name: customer_id
         description: Customer identifier.
@@ -41,6 +49,18 @@ models:
         owner: sales-data
         openmetadata:
           domain: sales
+        cube:
+          title: Orders
+          primary_key: order_id
+          measures:
+            - {name: revenue, type: sum, sql: amount, title: Revenue, format: number_2}
+            - {name: orders, type: count, title: Orders}
+            - {name: customers, type: count_distinct, sql: customer_id, title: Customers}
+            - {name: average_order, type: avg, sql: amount, title: Average order, format: number_2}
+          joins:
+            - {to: dim_customer, relationship: many_to_one, column: customer_id}
+          hierarchies:
+            - {name: geography, title: Geography, levels: [country, customer_id]}
     columns:
       - name: order_id
         description: Order identifier.

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Choose a role{% endblock %}
+{% block crumbs %}<strong>Choose a role</strong>{% endblock %}
+{% block center %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">Sign in</div>
+    <h1>Choose a role</h1>
+    <p>Development only. With Entra sign-in, your role will come from your account.</p>
+  </div>
+</div>
+<form method="post" action="/role">
+  <div class="role-list">
+  {% for r in roles %}
+    <label><input type="radio" name="role" value="{{ r }}" {% if r == role %}checked{% endif %}> {{ r }}</label>
+  {% endfor %}
+  </div>
+  <button class="button primary" type="submit">Continue</button>
+</form>
+{% endblock %}
