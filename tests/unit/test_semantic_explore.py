@@ -620,12 +620,17 @@ def test_group_by_choices_are_grouped_by_cube(browser: TestClient) -> None:
     assert 'value="/cube/fct_orders?by=dim_customer.tier"' in page
 
 
-def test_the_panel_lists_each_filter_with_a_link_that_removes_it(browser: TestClient) -> None:
+def test_the_view_lists_each_filter_with_a_link_that_removes_it(browser: TestClient) -> None:
     page = browser.get("/cube/fct_orders?by=customer_id&cut=country:GB").text
-    panel = page[page.index('aria-label="Drill-down"') :]
-    assert "Country: GB" in panel
-    assert 'href="/cube/fct_orders?by=customer_id"' in panel
-    assert '<li class="on">Customer' in panel  # the current level of the drill path
+    assert 'aria-label="Drill-down"' not in page  # no side panel
+    bar = page[
+        page.index('aria-label="This view"') : page.index(
+            "</dl>", page.index('aria-label="This view"')
+        )
+    ]
+    assert "Country: GB" in bar
+    assert 'href="/cube/fct_orders?by=customer_id"' in bar
+    assert '<li class="on">Customer' in bar  # the current level of the drill path
 
 
 def test_entity_heading_uses_the_label_when_visible(fake: FakeCube) -> None:

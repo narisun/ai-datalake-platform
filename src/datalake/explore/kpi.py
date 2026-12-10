@@ -1,16 +1,22 @@
-"""KPI monitoring pages: the heatmap, its exceptions and each KPI's trend and breakdowns.
+"""KPI monitoring pages: the core scorecard and a drill-down from it to the records.
 
-Pages:
-    /kpi?dim=&pillar=&seg=&c=&st= the monitor: pillar cards, a segment x pillar heatmap
-                                 for one shared dimension and the ranked exceptions, with
-                                 a drill-down panel for the selected cell or KPI
-    /kpi/cell?pillar=&dim=&seg=  redirects to the monitor with that cell selected
-    /kpi/catalog                 all 91 KPIs, live or waiting for a source
-    /kpi/c/{component}?dim=&seg= one KPI: definition, trend against its baseline band,
-                                 the latest value in every segment, and the records
+Every level is its own page, so the browser's back button steps back up the drill-down
+and each page has a breadcrumb trail to the levels above it:
+
+    /kpi                          the scorecard: 24 core KPIs in four pillars, and what
+                                  needs attention
+    /kpi/p/{pillar}?dim=          one pillar: its core KPIs with every measure, a core KPI
+                                  x segment heatmap for one shared dimension, and the
+                                  management and diagnostic measures beneath it
+    /kpi/k/{number}?dim=&seg=     one core KPI: its measures, trend, a breakdown by any
+                                  dimension and the measures that explain it
+    /kpi/c/{component}?dim=&seg=  one measure: definition, trend against its baseline band,
+                                  the latest value in every segment, and the records
+    /kpi/catalog                  all 91 KPIs with their tier, live or waiting for a source
 
 The numbers come from the `kpi_results` and `kpi_catalog` cubes, queried as the viewer's
-role, so a role that may not see them sees a problem page rather than the numbers.
+role, so a role that may not see them sees a problem page rather than the numbers. Which
+KPIs are core, and how they group, is set in datalake.explore.scorecard.
 """
 
 # Cube's JSON is untyped.
@@ -31,23 +37,20 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from datalake.explore.cube_client import CubeClient, CubeError
+from datalake.explore.scorecard import (
+    BY_KEY,
+    CORE,
+    GROUPS,
+    PILLAR_BLURBS,
+    PILLARS,
+    CoreKpi,
+    core_of,
+    tier,
+)
 
 RESULTS = "kpi_results"
 CATALOG = "kpi_catalog"
-PILLARS = ("Grow", "Retain", "Serve", "Donations")
-# The KPI each pillar card leads with.
-HEADLINES = {
-    "Grow": "G24.net_sales",
-    "Retain": "R1.active_members",
-    "Serve": "S1.service_level",
-    "Donations": "D1.amount",
-}
-PILLAR_BLURBS = {
-    "Grow": "New members, campaigns, products and sales",
-    "Retain": "Renewals, collections and terminations",
-    "Serve": "Emergency response, member service and fulfillment",
-    "Donations": "Gifts, donors and recurring giving",
-}
+HEADLINES = tuple(k.headline for k in CORE if k.headline)
 DIMENSIONS = (
     "Member type",
     "Plan and funding",
@@ -58,6 +61,7 @@ DIMENSIONS = (
     "Partner and program",
     "Engagement and value",
 )
+DEFAULT_DIM = "Geography"
 ASSESSED = ("On track", "Watch", "Alert")
 _RANK = {"Alert": 3, "Watch": 2, "On track": 1}
 _RESULT_COLUMNS = (
@@ -104,6 +108,7 @@ _CATALOG_COLUMNS = (
 )
 
 Row = dict[str, Any]
+Crumbs = list[tuple[str, str]]
 
 
 # --- Formatting ---------------------------------------------------------------------
@@ -159,38 +164,64 @@ def status_class(status: str) -> str:
     }.get(status, "none")
 
 
+# --- Links ----------------------------------------------------------------------------
+
+
+def _query(**params: str) -> str:
+    kept = {k: v for k, v in params.items() if v}
+    return f"?{urlencode(kept)}" if kept else ""
+
+
+def pillar_url(pillar: str, dimension: str = DEFAULT_DIM) -> str:
+    return f"/kpi/p/{pillar}" + _query(dim="" if dimension == DEFAULT_DIM else dimension)
+
+
+def core_url(key: str, dimension: str = "All", segment: str = "All") -> str:
+    if dimension == "All" or not segment or segment == "All":
+        return f"/kpi/k/{key}" + _query(dim="" if dimension == "All" else dimension)
+    return f"/kpi/k/{key}" + _query(dim=dimension, seg=segment)
+
+
 def component_url(component: str, dimension: str = "All", segment: str = "All") -> str:
-    query = "" if dimension == "All" else "?" + urlencode({"dim": dimension, "seg": segment})
-    return f"/kpi/c/{component}{query}"
+    if dimension == "All" or not segment or segment == "All":
+        return f"/kpi/c/{component}" + _query(dim="" if dimension == "All" else dimension)
+    return f"/kpi/c/{component}" + _query(dim=dimension, seg=segment)
 
 
-def monitor_url(
-    dim: str = "Geography", pillar: str = "", seg: str = "", c: str = "", st: str = ""
-) -> str:
-    """The monitor with a selection: the panel on the right shows the selected KPI (c),
-    else the selected cell (pillar and seg), else the pillar's KPIs, else the top
-    exceptions."""
-    params = {"dim": dim, "pillar": pillar, "seg": seg, "c": c, "st": st}
-    query = urlencode({k: v for k, v in params.items() if v and (k, v) != ("dim", "Geography")})
-    return "/kpi" + (f"?{query}" if query else "")
+def scope_label(dimension: str, segment: str) -> str:
+    return (
+        "All members" if dimension == "All" or segment in ("", "All") else f"{dimension}: {segment}"
+    )
 
 
-# --- The heatmap --------------------------------------------------------------------
+def core_crumbs(kpi: CoreKpi, dimension: str = "All", segment: str = "All") -> Crumbs:
+    """Scorecard, pillar, core KPI, then the segment if one is selected."""
+    crumbs = [
+        ("Scorecard", "/kpi"),
+        (kpi.pillar, pillar_url(kpi.pillar, dimension if dimension != "All" else DEFAULT_DIM)),
+        (f"{kpi.number} · {kpi.name}", core_url(kpi.key)),
+    ]
+    if dimension != "All" and segment not in ("", "All"):
+        crumbs.append((scope_label(dimension, segment), core_url(kpi.key, dimension, segment)))
+    return crumbs
 
 
-@dataclass(frozen=True, slots=True)
-class Cell:
-    pillar: str
-    segment: str
-    status: str
-    exceptions: int
-    assessed: int
-    eligible: int
-    url: str
+def component_crumbs(info: Row, dimension: str, segment: str) -> Crumbs:
+    component = str(info["component_id"])
+    owner = core_of(component)
+    if owner is not None:
+        crumbs = core_crumbs(owner)
+    else:
+        crumbs = [("Scorecard", "/kpi"), ("KPI catalog", "/kpi/catalog")]
+    crumbs.append((f"{info['kpi_id']} · {info['component_name']}", component_url(component)))
+    if dimension != "All" and segment not in ("", "All"):
+        crumbs.append(
+            (scope_label(dimension, segment), component_url(component, dimension, segment))
+        )
+    return crumbs
 
-    @property
-    def css(self) -> str:
-        return status_class(self.status)
+
+# --- Statuses -------------------------------------------------------------------------
 
 
 def worst(statuses: Iterable[str]) -> str:
@@ -208,33 +239,6 @@ def segments_of(rows: Sequence[Row]) -> list[str]:
     return sorted(found, key=lambda s: (s in ("Unknown", "Other"), s))
 
 
-def heatmap(rows: Sequence[Row], dimension: str) -> tuple[list[str], list[list[Cell]]]:
-    """(segments, one row of cells per pillar) for the latest results of one dimension.
-
-    A cell takes its most severe status. Eligible counts the live components that report
-    the segment; assessed counts those judged against a baseline."""
-    segments = segments_of(rows)
-    grid: list[list[Cell]] = []
-    for pillar in PILLARS:
-        line: list[Cell] = []
-        for segment in segments:
-            mine = [r for r in rows if r["pillar"] == pillar and r["segment"] == segment]
-            statuses = [str(r["status"]) for r in mine]
-            line.append(
-                Cell(
-                    pillar=pillar,
-                    segment=segment,
-                    status=worst(statuses),
-                    exceptions=sum(s in ("Alert", "Watch") for s in statuses),
-                    assessed=sum(s in ASSESSED for s in statuses),
-                    eligible=len(mine),
-                    url=monitor_url(dimension, pillar, segment),
-                )
-            )
-        grid.append(line)
-    return segments, grid
-
-
 def ranked_exceptions(rows: Sequence[Row]) -> list[Row]:
     """Alerts before watches; within each, the furthest beyond tolerance first."""
     found = [r for r in rows if r["status"] in ("Alert", "Watch")]
@@ -248,6 +252,239 @@ def ranked_exceptions(rows: Sequence[Row]) -> list[Row]:
             r["segment"],
         ),
     )
+
+
+# --- The core scorecard ---------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Measure:
+    """One measure of a core KPI: what the register says about it and its latest result
+    in the scope being shown (None if it has none there)."""
+
+    component_id: str
+    info: Row | None
+    result: Row | None
+
+    @property
+    def name(self) -> str:
+        if self.info is None:
+            return self.component_id
+        return str(self.info.get("component_name") or self.info.get("kpi_name") or "")
+
+    @property
+    def live(self) -> bool:
+        return self.info is not None and self.info.get("source_status") == "Live"
+
+    @property
+    def status(self) -> str:
+        if self.result is not None:
+            return str(self.result.get("status") or "No data")
+        return "No data" if self.live else "Not connected"
+
+
+@dataclass(frozen=True, slots=True)
+class CoreView:
+    kpi: CoreKpi
+    measures: tuple[Measure, ...]
+    spark: str = ""
+
+    @property
+    def headline(self) -> Measure | None:
+        return self.measures[0] if self.measures else None
+
+    @property
+    def status(self) -> str:
+        found = worst(m.status for m in self.measures)
+        if found != "No data":
+            return found
+        return "No data" if any(m.live for m in self.measures) else "Not measured"
+
+    @property
+    def css(self) -> str:
+        return status_class(self.status)
+
+    @property
+    def exceptions(self) -> int:
+        return sum(m.status in ("Alert", "Watch") for m in self.measures)
+
+    @property
+    def assessed(self) -> int:
+        return sum(m.status in ASSESSED for m in self.measures)
+
+    @property
+    def url(self) -> str:
+        return core_url(self.kpi.key)
+
+    @property
+    def missing(self) -> list[str]:
+        """The source systems its unconnected measures are waiting for."""
+        return sorted(
+            {
+                str(m.info.get("missing_source"))
+                for m in self.measures
+                if m.info is not None and not m.live and m.info.get("missing_source")
+            }
+        )
+
+
+def core_view(
+    kpi: CoreKpi,
+    results: Sequence[Row],
+    catalog: Mapping[str, Row],
+    sparks: Mapping[str, Sequence[Row]] | None = None,
+) -> CoreView:
+    """One core KPI from the latest results of one scope (one segment, or overall)."""
+    latest = {str(r["component_id"]): r for r in results}
+    measures = tuple(Measure(c, catalog.get(c), latest.get(c)) for c in kpi.measures)
+    spark = spark_svg((sparks or {}).get(kpi.headline, ())) if kpi.headline else ""
+    return CoreView(kpi, measures, spark)
+
+
+def core_views(
+    results: Sequence[Row],
+    catalog: Mapping[str, Row],
+    sparks: Mapping[str, Sequence[Row]] | None = None,
+    pillar: str = "",
+) -> list[CoreView]:
+    return [
+        core_view(k, results, catalog, sparks) for k in CORE if not pillar or k.pillar == pillar
+    ]
+
+
+def grouped(views: Sequence[CoreView], pillar: str) -> list[tuple[str, list[CoreView]]]:
+    return [
+        (g, [v for v in views if v.kpi.pillar == pillar and v.kpi.group == g])
+        for g in GROUPS[pillar]
+    ]
+
+
+@dataclass(frozen=True, slots=True)
+class PillarSummary:
+    pillar: str
+    blurb: str
+    groups: list[tuple[str, list[CoreView]]]
+    status: str
+    url: str
+
+    @property
+    def css(self) -> str:
+        return status_class(self.status)
+
+    @property
+    def views(self) -> list[CoreView]:
+        return [v for _, vs in self.groups for v in vs]
+
+    @property
+    def exceptions(self) -> int:
+        return sum(v.status in ("Alert", "Watch") for v in self.views)
+
+
+def pillar_summaries(
+    views: Sequence[CoreView], dimension: str = DEFAULT_DIM
+) -> list[PillarSummary]:
+    return [
+        PillarSummary(
+            pillar=p,
+            blurb=PILLAR_BLURBS[p],
+            groups=grouped(views, p),
+            status=worst(v.status for v in views if v.kpi.pillar == p),
+            url=pillar_url(p, dimension),
+        )
+        for p in PILLARS
+    ]
+
+
+def status_counts(views: Sequence[CoreView]) -> dict[str, int]:
+    counts = {"Alert": 0, "Watch": 0, "On track": 0, "Not measured": 0, "No data": 0}
+    for view in views:
+        counts[view.status if view.status in counts else "No data"] += 1
+    return counts
+
+
+@dataclass(frozen=True, slots=True)
+class HeatCell:
+    status: str
+    value: str
+    exceptions: int
+    url: str
+
+    @property
+    def css(self) -> str:
+        return status_class(self.status)
+
+
+def core_heatmap(
+    kpis: Sequence[CoreKpi], rows: Sequence[Row], catalog: Mapping[str, Row], dimension: str
+) -> tuple[list[str], list[tuple[CoreKpi, list[HeatCell | None]]]]:
+    """(segments, one line per core KPI) for the latest results of one dimension. A cell
+    takes the most severe status of the KPI's measures in that segment and shows the
+    headline's value; None where no measure reports the segment."""
+    mine = {c for k in kpis for c in k.measures}
+    rows = [r for r in rows if r["component_id"] in mine]
+    segments = segments_of(rows)
+    lines: list[tuple[CoreKpi, list[HeatCell | None]]] = []
+    for kpi in kpis:
+        line: list[HeatCell | None] = []
+        for segment in segments:
+            here = [
+                r for r in rows if r["segment"] == segment and r["component_id"] in kpi.measures
+            ]
+            if not here:
+                line.append(None)
+                continue
+            view = core_view(kpi, here, catalog)
+            head = view.headline.result if view.headline else None
+            line.append(
+                HeatCell(
+                    status=worst(m.status for m in view.measures),
+                    value=format_value(head["value"], str(head["unit"])) if head else "",
+                    exceptions=view.exceptions,
+                    url=core_url(kpi.key, dimension, segment),
+                )
+            )
+        if any(line):
+            lines.append((kpi, line))
+    return segments, lines
+
+
+@dataclass(frozen=True, slots=True)
+class Breakdown:
+    """A core KPI by the segments of one dimension: one line per segment with each
+    measure's latest value there."""
+
+    dimension: str
+    measures: tuple[Measure, ...]
+    lines: list[tuple[str, str, list[Row | None]]]  # segment, its worst status, cells
+
+
+def breakdown(view: CoreView, rows: Sequence[Row], dimension: str) -> Breakdown:
+    shown = tuple(m for m in view.measures if m.live)
+    mine = [r for r in rows if r["component_id"] in {m.component_id for m in shown}]
+    lines: list[tuple[str, str, list[Row | None]]] = []
+    for segment in segments_of(mine):
+        cells: list[Row | None] = [
+            next(
+                (
+                    r
+                    for r in mine
+                    if r["segment"] == segment and r["component_id"] == m.component_id
+                ),
+                None,
+            )
+            for m in shown
+        ]
+        lines.append((segment, worst(str(c["status"]) for c in cells if c), cells))
+    return Breakdown(dimension, shown, lines)
+
+
+def histories(rows: Iterable[Row]) -> dict[str, list[Row]]:
+    """Overall history by component, oldest period first."""
+    found: dict[str, list[Row]] = {}
+    for row in rows:
+        if row.get("segment") == "All":
+            found.setdefault(str(row["component_id"]), []).append(row)
+    return {c: sorted(rs, key=lambda r: str(r.get("period_start"))) for c, rs in found.items()}
 
 
 # --- The trend chart ----------------------------------------------------------------
@@ -339,49 +576,6 @@ def spark_svg(history: Sequence[Row], width: int = 96, height: int = 30) -> str:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class PillarCard:
-    pillar: str
-    blurb: str
-    status: str
-    exceptions: int
-    assessed: int
-    eligible: int
-    headline: Row | None
-    spark: str
-    url: str
-
-    @property
-    def css(self) -> str:
-        return status_class(self.status)
-
-
-def pillar_cards(
-    overall: Sequence[Row], sparks: Mapping[str, Sequence[Row]], dimension: str
-) -> list[PillarCard]:
-    """One card per pillar from the latest overall results: its most severe status,
-    exceptions, coverage and headline KPI."""
-    cards: list[PillarCard] = []
-    for pillar in PILLARS:
-        mine = [r for r in overall if r["pillar"] == pillar]
-        statuses = [str(r["status"]) for r in mine]
-        headline = next((r for r in mine if r["component_id"] == HEADLINES[pillar]), None)
-        cards.append(
-            PillarCard(
-                pillar=pillar,
-                blurb=PILLAR_BLURBS[pillar],
-                status=worst(statuses),
-                exceptions=sum(s in ("Alert", "Watch") for s in statuses),
-                assessed=sum(s in ASSESSED for s in statuses),
-                eligible=len(mine),
-                headline=headline,
-                spark=spark_svg(sparks.get(pillar, ())),
-                url=monitor_url(dimension, pillar),
-            )
-        )
-    return cards
-
-
 # --- Queries ------------------------------------------------------------------------
 
 
@@ -412,6 +606,21 @@ def history_query(component: str, dimension: str) -> dict[str, Any]:
         "order": {f"{RESULTS}.period_start": "asc"},
         "ungrouped": True,
         "limit": 10000,
+    }
+
+
+def histories_query(components: Sequence[str], dimension: str) -> dict[str, Any]:
+    """Every period of several KPIs in one dimension, in one query: the scorecard's
+    sparklines."""
+    return {
+        "dimensions": [f"{RESULTS}.{c}" for c in _RESULT_COLUMNS],
+        "filters": [
+            {"member": f"{RESULTS}.component_id", "operator": "equals", "values": list(components)},
+            _equals("dimension", dimension),
+        ],
+        "order": {f"{RESULTS}.period_start": "asc"},
+        "ungrouped": True,
+        "limit": 50000,
     }
 
 
@@ -455,6 +664,10 @@ def _kpi_order(row: Row) -> tuple[int, int, str]:
 Page = Callable[..., HTMLResponse]
 
 
+def _dimension(dim: str, default: str = DEFAULT_DIM) -> str:
+    return dim if dim in DIMENSIONS else default
+
+
 def register(
     app: FastAPI,
     client: CubeClient,
@@ -480,120 +693,199 @@ def register(
         except CubeError as exc:
             return problem(request, role, str(exc), 502)
 
+    def render(request: Request, template: str, role: str, **values: Any) -> HTMLResponse:
+        return page(
+            request,
+            template,
+            role,
+            fmt=format_value,
+            period=period_label,
+            css=status_class,
+            link=component_url,
+            core_link=core_url,
+            pillar_link=pillar_url,
+            scope=scope_label,
+            core_of=core_of,
+            tier=tier,
+            grains=_GRAINS,
+            directions=_DIRECTIONS,
+            baselines=_BASELINES,
+            tolerances=_TOLERANCES,
+            **values,
+        )
+
+    async def catalog_of(role: str) -> dict[str, Row]:
+        return {str(r["component_id"]): r for r in await load(role, catalog_query(), CATALOG)}
+
     @app.get("/kpi", response_class=HTMLResponse)
-    async def monitor(
-        request: Request,
-        dim: str = "Geography",
-        pillar: str = "",
-        seg: str = "",
-        c: str = "",
-        st: str = "",
+    async def scorecard(
+        request: Request, dim: str = "", pillar: str = "", seg: str = "", c: str = ""
     ) -> Response:
-        dimension = dim if dim in DIMENSIONS or dim == "All" else "Geography"
-        pillar = pillar if pillar in PILLARS else ""
-        status = st if st in ("Alert", "Watch") else ""
-        # The selected KPI is shown for the selected segment, else overall.
-        panel_dim, panel_seg = (dimension, seg) if seg and dimension != "All" else ("All", "All")
+        # Links to the old single-page monitor go to the page that now shows the same.
+        if c:
+            return RedirectResponse(component_url(c, _dimension(dim, "All"), seg), status_code=303)
+        if pillar in PILLARS:
+            return RedirectResponse(pillar_url(pillar, _dimension(dim)), status_code=303)
 
         async def work(role: str) -> Response:
-            rows, overall, catalog, selected, *sparks = await asyncio.gather(
-                load(role, latest_query(dimension), RESULTS),
-                load(role, latest_query("All"), RESULTS) if dimension != "All" else _none(),
-                load(role, catalog_query(), CATALOG),
-                load(role, history_query(c, panel_dim), RESULTS) if c else _none(),
-                *(load(role, history_query(HEADLINES[p], "All"), RESULTS) for p in PILLARS),
+            overall, catalog, history = await asyncio.gather(
+                load(role, latest_query("All"), RESULTS),
+                catalog_of(role),
+                load(role, histories_query(HEADLINES, "All"), RESULTS),
             )
-            sparks = [in_segment(s, "All") for s in sparks]
-            overall = overall or rows
-            segments, grid = heatmap(rows, dimension)
-            exceptions = [
-                r
-                for r in ranked_exceptions(rows)
-                if (not pillar or r["pillar"] == pillar)
-                and (not seg or r["segment"] == seg)
-                and (not status or r["status"] == status)
-            ]
-            info = next((r for r in catalog if r["component_id"] == c), None) if c else None
-            panel = _panel(
-                c=c if info else "",
-                info=info,
-                history=in_segment(selected, panel_seg),
-                rows=rows,
-                overall=overall,
-                dimension=dimension,
-                pillar=pillar,
-                seg=seg,
-            )
-            # Warm what the next click is likely to need: the other dimensions, and the
-            # KPIs listed in the panel and at the top of the exceptions.
-            next_dim = dimension if seg and panel.mode == "cell" else "All"
+            views = core_views(overall, catalog, histories(history))
+            core_ids = {c for k in CORE for c in k.measures}
+            exceptions = ranked_exceptions(overall)
+            # The pillar pages and the core KPIs that need attention are the likely next clicks.
             warmer.warm(
                 role,
-                [latest_query(d) for d in ("All", *DIMENSIONS)]
-                + [history_query(str(r["component_id"]), next_dim) for r in panel.rows]
-                + [
-                    history_query(str(r["component_id"]), dimension)
-                    for r in exceptions[:15]
-                    if dimension != "All"
-                ]
-                # The selected KPI's own page.
-                + (
-                    [
-                        catalog_query(_equals("component_id", c, CATALOG)),
-                        component_latest_query(c),
-                    ]
-                    if panel.mode == "component"
-                    else []
-                ),
+                [latest_query(DEFAULT_DIM)]
+                + [history_query(v.kpi.headline, "All") for v in views if v.exceptions],
             )
-            return page(
+            return render(
                 request,
-                "kpi_monitor.html",
+                "kpi_scorecard.html",
                 role,
-                nav="overview",
-                dimension=dimension,
-                dimensions=("All", *DIMENSIONS),
-                pillar=pillar,
-                pillars=PILLARS,
-                seg=seg,
-                st=status,
-                c=c,
-                cards=pillar_cards(overall, dict(zip(PILLARS, sparks, strict=True)), dimension),
-                segments=segments,
-                columns=list(zip(*grid, strict=True)) if grid and segments else [],
-                exceptions=exceptions[:50],
-                exception_total=len(exceptions),
-                overall=_counts(overall),
-                kpi_total=len({r["kpi_id"] for r in catalog}),
-                kpi_live=len({r["kpi_id"] for r in catalog if r["source_status"] == "Live"}),
-                panel=panel,
-                fmt=format_value,
-                period=period_label,
-                css=status_class,
-                link=component_url,
-                url=monitor_url,
-                grains=_GRAINS,
-                directions=_DIRECTIONS,
-                baselines=_BASELINES,
-                tolerances=_TOLERANCES,
+                nav="scorecard",
+                crumbs=[("Scorecard", "/kpi")],
+                pillars=pillar_summaries(views),
+                counts=status_counts(views),
+                core_total=len(CORE),
+                kpi_total=len({r["kpi_id"] for r in catalog.values()}),
+                attention=[r for r in exceptions if r["component_id"] in core_ids][:12],
+                beneath=[r for r in exceptions if r["component_id"] not in core_ids][:8],
+                beneath_total=sum(r["component_id"] not in core_ids for r in exceptions),
             )
 
         return await guarded(request, work)
 
     @app.get("/kpi/cell")
-    async def cell(pillar: str, dim: str, seg: str) -> Response:
-        return RedirectResponse(monitor_url(dim, pillar, seg), status_code=303)
+    async def cell(pillar: str = "", dim: str = DEFAULT_DIM, seg: str = "") -> Response:
+        target = pillar_url(pillar, _dimension(dim)) if pillar in PILLARS else "/kpi"
+        return RedirectResponse(target, status_code=303)
+
+    @app.get("/kpi/p/{pillar}", response_class=HTMLResponse)
+    async def pillar_page(request: Request, pillar: str, dim: str = DEFAULT_DIM) -> Response:
+        if pillar not in PILLARS:
+            return RedirectResponse("/kpi", status_code=303)
+        dimension = _dimension(dim)
+        kpis = [k for k in CORE if k.pillar == pillar]
+
+        async def work(role: str) -> Response:
+            overall, by_dim, catalog, history = await asyncio.gather(
+                load(role, latest_query("All"), RESULTS),
+                load(role, latest_query(dimension), RESULTS),
+                catalog_of(role),
+                load(
+                    role, histories_query([k.headline for k in kpis if k.headline], "All"), RESULTS
+                ),
+            )
+            views = core_views(overall, catalog, histories(history), pillar)
+            segments, lines = core_heatmap(kpis, by_dim, catalog, dimension)
+            core_ids = {c for k in CORE for c in k.measures}
+            beneath = sorted(
+                (
+                    r
+                    for r in catalog.values()
+                    if r["pillar"] == pillar and r["component_id"] not in core_ids
+                ),
+                key=_by_severity_catalog,
+            )
+            warmer.warm(
+                role,
+                [latest_query(d) for d in DIMENSIONS]
+                + [history_query(k.headline, "All") for k in kpis if k.headline],
+            )
+            return render(
+                request,
+                "kpi_pillar.html",
+                role,
+                nav=pillar,
+                crumbs=[("Scorecard", "/kpi"), (pillar, pillar_url(pillar, dimension))],
+                pillar=pillar,
+                summary=pillar_summaries(views, dimension)[PILLARS.index(pillar)],
+                dimension=dimension,
+                dimensions=DIMENSIONS,
+                segments=segments,
+                lines=lines,
+                beneath=beneath,
+                kpi_total=len({r["kpi_id"] for r in catalog.values()}),
+            )
+
+        return await guarded(request, work)
+
+    @app.get("/kpi/k/{key}", response_class=HTMLResponse)
+    async def core_page(request: Request, key: str, dim: str = "All", seg: str = "") -> Response:
+        kpi = BY_KEY.get(key)
+        dimension = _dimension(dim, "All")
+        segment = seg if dimension != "All" and seg else "All"
+        by = dimension if dimension != "All" else DEFAULT_DIM
+
+        async def work(role: str) -> Response:
+            if kpi is None:
+                return problem(request, role, f"there is no core KPI {key!r}", 404)
+            overall, by_dim, catalog, history = await asyncio.gather(
+                load(role, latest_query("All"), RESULTS),
+                load(role, latest_query(by), RESULTS),
+                catalog_of(role),
+                load(role, history_query(kpi.headline, by if segment != "All" else "All"), RESULTS)
+                if kpi.headline
+                else _none(),
+            )
+            scope_rows = (
+                overall if segment == "All" else [r for r in by_dim if r["segment"] == segment]
+            )
+            view = core_view(kpi, scope_rows, catalog)
+            trend = in_segment(history, segment)
+            related = [
+                Measure(
+                    c, catalog.get(c), next((r for r in overall if r["component_id"] == c), None)
+                )
+                for c in kpi.related
+            ]
+            warmer.warm(
+                role,
+                [latest_query(d) for d in DIMENSIONS]
+                + [history_query(c, "All") for c in (*kpi.measures, *kpi.related) if c in catalog]
+                + [component_latest_query(c) for c in kpi.measures if c in catalog],
+            )
+            return render(
+                request,
+                "kpi_core.html",
+                role,
+                nav=kpi.pillar,
+                crumbs=core_crumbs(kpi, by, segment),
+                view=view,
+                kpi=kpi,
+                dimension=by,
+                dimensions=DIMENSIONS,
+                segment=segment,
+                current=trend[-1] if trend else None,
+                chart=trend_svg(trend[-53:]),
+                table=breakdown(view, by_dim, by),
+                related=related,
+                explore=_explore(catalog.get(kpi.headline)),
+                kpi_total=len({r["kpi_id"] for r in catalog.values()}),
+            )
+
+        return await guarded(request, work)
 
     @app.get("/kpi/catalog", response_class=HTMLResponse)
-    async def catalog(request: Request, pillar: str = "", q: str = "", src: str = "") -> Response:
+    async def catalog_page(
+        request: Request, pillar: str = "", q: str = "", src: str = ""
+    ) -> Response:
         pillar = pillar if pillar in PILLARS else ""
         source = src if src in ("live", "missing") else ""
+        wanted_tier = request.query_params.get("tier", "")
+        wanted_tier = wanted_tier if wanted_tier in ("Core", "Management", "Diagnostic") else ""
         needle = q.strip().lower()
 
         def wanted(row: Row) -> bool:
             if pillar and row["pillar"] != pillar:
                 return False
             if source and (row["source_status"] == "Live") != (source == "live"):
+                return False
+            if wanted_tier and tier(str(row["kpi_id"])) != wanted_tier:
                 return False
             text = " ".join(
                 str(row.get(k) or "")
@@ -618,28 +910,28 @@ def register(
                 )
                 for p in PILLARS
             ]
-            missing = sorted({str(r["missing_source"]) for r in rows if r.get("missing_source")})
-            return page(
+            tiers = {
+                t: len({r["kpi_id"] for r in rows if tier(str(r["kpi_id"])) == t})
+                for t in ("Core", "Management", "Diagnostic")
+            }
+            return render(
                 request,
                 "kpi_catalog.html",
                 role,
                 nav="catalog",
+                crumbs=[("Scorecard", "/kpi"), ("KPI catalog", "/kpi/catalog")],
                 by_pillar=[(p, [r for r in shown if r["pillar"] == p]) for p in PILLARS],
                 shown=len({r["kpi_id"] for r in shown}),
                 kpis=len({r["kpi_id"] for r in rows}),
                 kpi_total=len({r["kpi_id"] for r in rows}),
                 live=sum(n for _, _, n in coverage),
                 coverage=coverage,
-                missing=missing,
+                tiers=tiers,
                 pillar=pillar,
                 pillars=PILLARS,
                 q=q,
                 src=source,
-                fmt=format_value,
-                css=status_class,
-                link=component_url,
-                url=monitor_url,
-                grains=_GRAINS,
+                tier_filter=wanted_tier,
             )
 
         return await guarded(request, work)
@@ -648,55 +940,57 @@ def register(
     async def component(
         request: Request, component: str, dim: str = "All", seg: str = "All"
     ) -> Response:
+        dimension = _dimension(dim, "All")
+        segment = seg if dimension != "All" and seg else "All"
+        by = dimension if dimension != "All" else DEFAULT_DIM
+
         async def work(role: str) -> Response:
             about, history, latest = await asyncio.gather(
                 load(role, catalog_query(_equals("component_id", component, CATALOG)), CATALOG),
-                load(role, history_query(component, dim), RESULTS),
+                load(role, history_query(component, dimension), RESULTS),
                 load(role, component_latest_query(component), RESULTS),
             )
             if not about:
                 return problem(request, role, f"there is no KPI {component!r}", 404)
             info = about[0]
-            history = in_segment(history, seg)
-            breakdowns = [
-                (
-                    name,
-                    sorted(
-                        (r for r in latest if r["dimension"] == name),
-                        key=lambda r: str(r["segment"]),
-                    ),
-                )
-                for name in DIMENSIONS
-            ]
-            drill = str(info.get("drill") or "")
-            warmer.warm(role, [history_query(component, name) for name, _ in breakdowns])
-            return page(
+            owner = core_of(component)
+            history = in_segment(history, segment)
+            segments = sorted(
+                (r for r in latest if r["dimension"] == by), key=lambda r: str(r["segment"])
+            )
+            available = [d for d in DIMENSIONS if any(r["dimension"] == d for r in latest)]
+            warmer.warm(role, [history_query(component, d) for d in available])
+            return render(
                 request,
                 "kpi_component.html",
                 role,
-                nav=str(info.get("pillar") or ""),
+                nav=owner.pillar if owner else str(info.get("pillar") or ""),
+                crumbs=component_crumbs(info, by, segment),
                 info=info,
-                dimension=dim,
-                segment=seg,
+                owner=owner,
+                tier_name=tier(str(info["kpi_id"])),
+                dimension=by,
+                dimensions=available,
+                segment=segment,
+                segments=segments,
                 current=history[-1] if history else None,
                 recent=list(reversed(history[-13:])),
                 chart=trend_svg(history[-53:]),
-                breakdowns=[(n, rows) for n, rows in breakdowns if rows],
-                explore=f"/cube/{drill}" if drill else "",
-                fmt=format_value,
-                period=period_label,
-                css=status_class,
-                link=component_url,
-                url=monitor_url,
-                grains=_GRAINS,
-                directions=_DIRECTIONS,
-                baselines=_BASELINES,
-                tolerances=_TOLERANCES,
+                explore=_explore(info),
             )
 
         return await guarded(request, work)
 
     return KeepWarm(client, warmer, roles)
+
+
+def _explore(info: Row | None) -> str:
+    drill = str((info or {}).get("drill") or "")
+    return f"/cube/{drill}" if drill else ""
+
+
+def _by_severity_catalog(row: Row) -> tuple[int, tuple[int, int, str]]:
+    return (-_RANK.get(str(row.get("latest_status") or ""), 0), _kpi_order(row))
 
 
 _GRAINS = {"W": "Weekly", "M": "Monthly", "Q": "Quarterly"}
@@ -713,66 +1007,6 @@ _BASELINES = {
     "none": "None",
 }
 _TOLERANCES = {"pp": "percentage points", "pct": "percent"}
-
-
-@dataclass(frozen=True, slots=True)
-class Panel:
-    """What the drill-down panel on the right shows."""
-
-    mode: str  # "component", "cell", "pillar" or "exceptions"
-    title: str
-    rows: list[Row]
-    info: Row | None = None
-    current: Row | None = None
-    recent: tuple[Row, ...] = ()
-    chart: str = ""
-    segments: tuple[Row, ...] = ()
-    explore: str = ""
-    scope: str = "All members"
-
-
-def _by_severity(row: Row) -> tuple[int, tuple[int, int, str]]:
-    return (-_RANK.get(str(row["status"]), 0), _kpi_order(row))
-
-
-def _panel(
-    *,
-    c: str,
-    info: Row | None,
-    history: Sequence[Row],
-    rows: Sequence[Row],
-    overall: Sequence[Row],
-    dimension: str,
-    pillar: str,
-    seg: str,
-) -> Panel:
-    if c and info is not None:
-        drill = str(info.get("drill") or "")
-        scope = f"{dimension}: {seg}" if seg and dimension != "All" else "All members"
-        return Panel(
-            mode="component",
-            title=f"{info['kpi_id']} {info['component_name']}",
-            rows=[],
-            info=info,
-            current=history[-1] if history else None,
-            recent=tuple(reversed(history[-6:])),
-            chart=trend_svg(history[-27:], width=380, height=170),
-            segments=tuple(
-                sorted(
-                    (r for r in rows if r["component_id"] == c),
-                    key=lambda r: str(r["segment"]),
-                )
-            ),
-            explore=f"/cube/{drill}" if drill else "",
-            scope=scope,
-        )
-    if pillar and seg:
-        mine = [r for r in rows if r["pillar"] == pillar and r["segment"] == seg]
-        return Panel("cell", f"{pillar} · {seg}", sorted(mine, key=_by_severity))
-    if pillar:
-        mine = [r for r in overall if r["pillar"] == pillar]
-        return Panel("pillar", pillar, sorted(mine, key=_by_severity))
-    return Panel("exceptions", "Needs attention", ranked_exceptions(overall)[:12])
 
 
 class Warmer:
@@ -880,18 +1114,10 @@ def landing_queries(overall: Sequence[Row]) -> list[dict[str, Any]]:
     return (
         [latest_query(d) for d in ("All", *DIMENSIONS)]
         + [catalog_query()]
-        + [history_query(HEADLINES[p], "All") for p in PILLARS]
+        + [histories_query(HEADLINES, "All")]
         + [history_query(str(r["component_id"]), "All") for r in ranked_exceptions(overall)[:12]]
     )
 
 
 async def _none() -> list[Row]:
     return []
-
-
-def _counts(rows: Sequence[Row]) -> dict[str, int]:
-    counts = {"Alert": 0, "Watch": 0, "On track": 0, "Other": 0}
-    for row in rows:
-        status = str(row["status"])
-        counts[status if status in counts else "Other"] += 1
-    return counts

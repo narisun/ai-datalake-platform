@@ -1,9 +1,11 @@
-"""KPI monitor pages: heatmap cells, exception ranking, formatting and the routes."""
+"""KPI monitor pages: the core scorecard, its drill-down pages, formatting and warm-up."""
 
 from __future__ import annotations
 
 import asyncio
+import csv
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -13,16 +15,19 @@ from fastapi.testclient import TestClient
 from datalake.explore.app import ROLE_COOKIE, create_app
 from datalake.explore.cube_client import CubeClient, CubeError
 from datalake.explore.kpi import (
+    HEADLINES,
     KeepWarm,
     Warmer,
+    core_heatmap,
+    core_view,
     format_value,
-    heatmap,
     landing_queries,
     period_label,
     ranked_exceptions,
     trend_svg,
     worst,
 )
+from datalake.explore.scorecard import BY_KEY, CORE, PILLARS, core_of, tier
 
 
 def _result(component: str, pillar: str, segment: str, status: str, **more: Any) -> dict[str, Any]:
@@ -68,16 +73,56 @@ ROWS = [
 ]
 
 
-def test_a_cell_takes_its_most_severe_status_and_counts_coverage() -> None:
-    segments, grid = heatmap(ROWS, "Geography")
+REGISTER = Path(__file__).parents[2] / "dbt" / "seeds" / "kpi_register.csv"
+
+
+def test_the_scorecard_has_24_core_kpis_in_four_pillars() -> None:
+    assert len(CORE) == 24
+    assert sorted(k.number for k in CORE) == list(range(1, 25))
+    sizes = {p: sum(k.pillar == p for k in CORE) for p in PILLARS}
+    assert sizes == {"Grow": 4, "Retain": 7, "Serve": 7, "Donations": 6}
+
+
+def test_every_register_kpi_has_one_tier_and_core_measures_exist() -> None:
+    with REGISTER.open(encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    components = {r["component_id"] for r in rows}
+    kpis = {r["kpi_id"] for r in rows}
+    for k in CORE:
+        assert set(k.measures) | set(k.related) <= components, k.name
+    tiers = {t: {i for i in kpis if tier(i) == t} for t in ("Core", "Management", "Diagnostic")}
+    assert {t: len(ids) for t, ids in tiers.items()} == {
+        "Core": 36,
+        "Management": 35,
+        "Diagnostic": 20,
+    }
+
+
+def test_a_measure_belongs_to_its_core_kpi_or_the_one_it_explains() -> None:
+    assert core_of("S2.answer_p95") is BY_KEY["3"]
+    assert core_of("R12.decline_rate") is BY_KEY["13"]
+    assert core_of("G99.unknown") is None
+
+
+def test_a_core_kpi_takes_its_most_severe_measure() -> None:
+    view = core_view(BY_KEY["3"], [r for r in ROWS if r["segment"] == "South"], {})
+    assert view.status == "Alert"
+    assert view.exceptions == 2
+    assert view.headline is not None
+    assert view.headline.component_id == "S1.service_level"
+    assert core_view(BY_KEY["23"], ROWS, {}).status == "Not measured"
+
+
+def test_the_heatmap_has_a_line_per_reporting_core_kpi() -> None:
+    segments, lines = core_heatmap([BY_KEY["3"], BY_KEY["10"], BY_KEY["4"]], ROWS, {}, "Geography")
     assert segments == ["Northeast", "South", "West"]
-    serve = {c.segment: c for c in grid[2]}
-    assert (serve["South"].status, serve["South"].exceptions) == ("Alert", 2)
-    assert (serve["South"].assessed, serve["South"].eligible) == (2, 2)
-    assert serve["Northeast"].eligible == 0
-    retain_west = {c.segment: c for c in grid[1]}["West"]
-    assert (retain_west.status, retain_west.assessed, retain_west.eligible) == ("Alert", 1, 2)
-    assert serve["South"].url == "/kpi?pillar=Serve&seg=South"
+    assert [k.number for k, _ in lines] == [3, 10]  # KPI 4 reports no segment
+    answer = dict(zip(segments, lines[0][1], strict=True))
+    assert answer["Northeast"] is None
+    south = answer["South"]
+    assert south is not None
+    assert (south.status, south.exceptions, south.value) == ("Alert", 2, "80.0%")
+    assert south.url == "/kpi/k/3?dim=Geography&seg=South"
 
 
 def test_worst_ignores_statuses_that_were_not_assessed() -> None:
@@ -133,13 +178,14 @@ def test_the_trend_draws_value_baseline_and_limits() -> None:
 
 # --- Routes ---------------------------------------------------------------------------
 
-CATALOG = [
-    {
-        "component_id": "S1.service_level",
-        "kpi_id": "S1",
-        "pillar": "Serve",
-        "kpi_name": "Emergency Call Answer Service Level (SL)",
-        "component_name": "Answered within 10 seconds",
+
+def _catalog(component: str, pillar: str, name: str, **more: Any) -> dict[str, Any]:
+    return {
+        "component_id": component,
+        "kpi_id": component.split(".")[0],
+        "pillar": pillar,
+        "kpi_name": f"{name} KPI",
+        "component_name": name,
         "unit": "percent",
         "grain": "W",
         "direction": "higher",
@@ -149,31 +195,45 @@ CATALOG = [
         "source_status": "Live",
         "missing_source": None,
         "owner": "Emergency Services",
-        "definition": "Calls answered within 10 seconds / calls offered.",
-        "drill": "fct_cases?m=cases",
-        "latest_value": "0.82",
-        "latest_status": "Alert",
-    },
-    {
-        "component_id": "S6",
-        "kpi_id": "S6",
-        "pillar": "Serve",
-        "kpi_name": "Emergency Service Availability (Uptime)",
-        "component_name": "Emergency Service Availability (Uptime)",
-        "unit": None,
-        "grain": "W",
-        "direction": None,
-        "baseline_method": None,
-        "tolerance": None,
-        "tolerance_kind": None,
-        "source_status": "Source not connected",
-        "missing_source": "Telephony uptime monitoring",
-        "owner": "Emergency Services",
-        "definition": "Available minutes / scheduled minutes.",
+        "definition": f"{name}: the definition.",
         "drill": None,
-        "latest_value": None,
-        "latest_status": None,
-    },
+        "latest_value": "0.8",
+        "latest_status": "On track",
+        **more,
+    }
+
+
+CATALOG = [
+    _catalog(
+        "S1.service_level",
+        "Serve",
+        "Answered within 10 seconds",
+        definition="Calls answered within 10 seconds / calls offered.",
+        drill="fct_cases?m=cases",
+        latest_status="Alert",
+    ),
+    _catalog("S3.abandonment_rate", "Serve", "Abandonment rate"),
+    _catalog("R2.renewal_rate", "Retain", "Renewal rate of the due cohort"),
+    _catalog("R12.decline_rate", "Retain", "Decline rate", latest_status="Alert", owner="Finance"),
+    _catalog(
+        "S6",
+        "Serve",
+        "Emergency Service Availability (Uptime)",
+        kpi_name="Emergency Service Availability (Uptime)",
+        unit=None,
+        source_status="Source not connected",
+        missing_source="Telephony uptime monitoring",
+        latest_value=None,
+        latest_status=None,
+    ),
+]
+
+# The latest overall result of each component.
+OVERALL = [
+    _result("S1.service_level", "Serve", "All", "Alert", breach_in_tolerances="2.5"),
+    _result("S3.abandonment_rate", "Serve", "All", "Watch", breach_in_tolerances="0.4"),
+    _result("R2.renewal_rate", "Retain", "All", "On track"),
+    _result("R12.decline_rate", "Retain", "All", "Alert", notification="Critical"),
 ]
 
 
@@ -188,6 +248,13 @@ def _filter(query: dict[str, Any], member: str) -> str | None:
     return None
 
 
+def _values(query: dict[str, Any], member: str) -> list[str] | None:
+    for item in query.get("filters", []):
+        if item["member"].endswith(f".{member}"):
+            return list(item["values"])
+    return None
+
+
 class FakeKpiCube:
     def __init__(self) -> None:
         self.queries: list[dict[str, Any]] = []
@@ -197,18 +264,15 @@ class FakeKpiCube:
             return httpx.Response(200, json={"cubes": []})
         query = json.loads(request.content)["query"]
         self.queries.append(query)
+        components = _values(query, "component_id")
         if query["dimensions"][0].startswith("kpi_catalog"):
-            component = _filter(query, "component_id")
-            rows = [r for r in CATALOG if component in (None, r["component_id"])]
+            rows = [r for r in CATALOG if components is None or r["component_id"] in components]
             return httpx.Response(200, json={"data": _prefixed(rows, "kpi_catalog")})
         dimension = _filter(query, "dimension")
-        rows = [r for r in ROWS if dimension in (None, r["dimension"])]
-        if dimension == "All":
-            rows = [{**r, "dimension": "All", "segment": "All"} for r in ROWS[:3]]
-        for member in ("pillar", "segment", "component_id"):
-            wanted = _filter(query, member)
-            if wanted is not None:
-                rows = [r for r in rows if r[member] == wanted]
+        rows = [{**r, "dimension": "All"} for r in OVERALL] if dimension == "All" else ROWS
+        rows = [r for r in rows if dimension in (None, r["dimension"])]
+        if components is not None:
+            rows = [r for r in rows if r["component_id"] in components]
         return httpx.Response(200, json={"data": _prefixed(rows, "kpi_results")})
 
 
@@ -226,72 +290,100 @@ def browser(fake: FakeKpiCube) -> TestClient:
     return client
 
 
-def test_the_monitor_shows_pillars_heatmap_and_ranked_exceptions(
+def _crumbs(html: str) -> str:
+    start = html.index('aria-label="Breadcrumb"')
+    return html[start : html.index("</nav>", start)]
+
+
+def test_the_scorecard_shows_the_24_core_kpis_by_pillar(
     browser: TestClient, fake: FakeKpiCube
 ) -> None:
-    page = browser.get("/kpi?dim=Geography")
+    page = browser.get("/kpi")
     assert page.status_code == 200
-    assert 'href="/kpi?pillar=Serve&amp;seg=South"' in page.text
-    assert "2 exceptions · 2/2 assessed" in page.text
-    assert page.text.index("R10.first_attempt_rate</a>") < page.text.index("S1.service_level</a>")
-    assert "Critical" in page.text
+    assert page.text.count('class="tile ') == 24
+    for pillar in PILLARS:
+        assert f'href="/kpi/p/{pillar}"' in page.text
+    assert 'href="/kpi/k/3"' in page.text  # emergency call answer, in Alert
+    assert "Waiting for Telephony uptime monitoring" in page.text
+    assert 'aria-label="Drill-down"' not in page.text  # no side panel
     assert "/static/medicalert-logo.svg" in page.text
-    assert "Needs attention" in page.text
-    latest = [q for q in fake.queries if q["dimensions"][0].startswith("kpi_results")]
-    history = {_filter(q, "component_id") for q in latest if _filter(q, "is_latest") is None}
-    assert {"G24.net_sales", "R1.active_members", "S1.service_level", "D1.amount"} <= history
+    # The sparklines come from one query for every headline.
+    lists = [_values(q, "component_id") for q in fake.queries]
+    assert list(HEADLINES) in lists
 
 
-def test_an_unknown_dimension_falls_back_to_geography(browser: TestClient) -> None:
-    assert "Northeast" in browser.get("/kpi?dim=Shoe+size").text
+def test_the_scorecard_lists_core_exceptions_and_what_lies_beneath(browser: TestClient) -> None:
+    text = browser.get("/kpi").text
+    attention = text[text.index("Needs attention on the scorecard") : text.index("Beneath the")]
+    assert attention.index("S1.service_level") < attention.index("S3.abandonment_rate")
+    assert "R12.decline_rate" not in attention
+    beneath = text[text.index('id="beneath-title"') :]
+    assert 'href="/kpi/c/R12.decline_rate"' in beneath
+    assert 'href="/kpi/k/13"' in beneath  # the core KPI it explains
 
 
-def test_selecting_a_cell_lists_its_kpis_in_the_panel(browser: TestClient) -> None:
-    page = browser.get("/kpi?pillar=Serve&seg=South")
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            "/kpi?c=S1.service_level&dim=Geography&seg=South",
+            "/kpi/c/S1.service_level?dim=Geography&seg=South",
+        ),
+        ("/kpi?pillar=Serve&dim=Channel", "/kpi/p/Serve?dim=Channel"),
+        ("/kpi/cell?pillar=Serve&dim=Geography&seg=South", "/kpi/p/Serve"),
+        ("/kpi/p/Nowhere", "/kpi"),
+    ],
+)
+def test_old_and_unknown_links_redirect(browser: TestClient, old: str, new: str) -> None:
+    response = browser.get(old)
+    assert response.status_code == 303
+    assert response.headers["location"] == new
+
+
+def test_a_pillar_page_maps_its_core_kpis_by_segment(browser: TestClient) -> None:
+    page = browser.get("/kpi/p/Serve")
     assert page.status_code == 200
-    panel = page.text[page.text.index('aria-label="Drill-down"') :]
-    assert "Serve · South" in panel
-    assert panel.index("S1.service_level") < panel.index("S3.abandonment_rate")
-    assert "R2.renewal_rate" not in panel
+    crumbs = _crumbs(page.text)
+    assert '<a href="/kpi">Scorecard</a>' in crumbs
+    assert '<span aria-current="page">Serve</span>' in crumbs
+    assert page.text.count('class="tile ') == 7
+    assert 'href="/kpi/k/3?dim=Geography&amp;seg=South"' in page.text
+    assert 'value="/kpi/p/Serve?dim=Channel"' in page.text  # the dimension picker
+    assert 'aria-label="Drill-down"' not in page.text
 
 
-def test_the_old_cell_page_redirects_to_the_monitor(browser: TestClient) -> None:
-    response = browser.get("/kpi/cell?pillar=Serve&dim=Geography&seg=South")
-    assert response.headers["location"] == "/kpi?pillar=Serve&seg=South"
+def test_a_core_kpi_page_drills_by_segment_with_a_trail_back_up(browser: TestClient) -> None:
+    page = browser.get("/kpi/k/3?dim=Geography&seg=South")
+    assert page.status_code == 200
+    crumbs = _crumbs(page.text)
+    for link in ('href="/kpi"', 'href="/kpi/p/Serve"', 'href="/kpi/k/3"'):
+        assert link in crumbs
+    assert '<span aria-current="page">Geography: South</span>' in crumbs
+    assert "Up to 3 · Emergency call answer" in crumbs
+    # The measures in the segment link on to the measure page for the same segment.
+    assert 'href="/kpi/c/S1.service_level?dim=Geography&amp;seg=South"' in page.text
+    # The breakdown drills sideways to the other segments.
+    assert 'href="/kpi/k/3?dim=Geography&amp;seg=West"' in page.text
+    assert 'href="/cube/fct_cases?m=cases"' in page.text
+    assert 'aria-label="Drill-down"' not in page.text
 
 
-def test_selecting_a_kpi_shows_its_detail_in_the_panel(
-    browser: TestClient, fake: FakeKpiCube
-) -> None:
-    page = browser.get("/kpi?pillar=Serve&seg=South&c=S1.service_level")
-    panel = page.text[page.text.index('aria-label="Drill-down"') :]
-    assert "Calls answered within 10 seconds / calls offered." in panel
-    assert 'href="/cube/fct_cases?m=cases"' in panel
-    assert 'href="/kpi/c/S1.service_level?dim=Geography&amp;seg=South"' in panel
-    assert "/kpi?pillar=Serve&amp;seg=West&amp;c=S1.service_level" in panel
-    history = [q for q in fake.queries if q.get("order")]
-    assert ("S1.service_level", "Geography") in {
-        (_filter(q, "component_id"), _filter(q, "dimension")) for q in history
-    }
-    assert all(_filter(q, "segment") is None for q in history)
+def test_a_core_kpi_page_shows_what_explains_it(browser: TestClient) -> None:
+    page = browser.get("/kpi/k/13")
+    related = page.text[page.text.index("What explains it") :]
+    assert 'href="/kpi/c/R12.decline_rate"' in related
+    assert "Critical" in related
 
 
-def test_the_monitor_warms_the_likely_next_queries_once(
-    browser: TestClient, fake: FakeKpiCube
-) -> None:
-    browser.get("/kpi?dim=Geography")
-    warmed = [q for q in fake.queries if _filter(q, "is_latest") == "1"]
-    assert {_filter(q, "dimension") for q in warmed} >= {"Channel", "Product", "All"}
-    count = len(fake.queries)
-    browser.get("/kpi?dim=Geography")
-    # The page's own queries run again; nothing is warmed twice.
-    assert len(fake.queries) - count <= 7
+def test_an_unknown_core_kpi_is_a_problem(browser: TestClient) -> None:
+    assert browser.get("/kpi/k/99").status_code == 404
 
 
-def test_the_catalog_filters_by_pillar_source_and_search(browser: TestClient) -> None:
-    assert "Showing 1 of 2 KPIs" in browser.get("/kpi/catalog?src=missing").text
-    assert "Showing 0 of 2 KPIs" in browser.get("/kpi/catalog?pillar=Grow").text
-    assert "Showing 1 of 2 KPIs" in browser.get("/kpi/catalog?q=uptime").text
+def test_the_catalog_filters_by_pillar_source_tier_and_search(browser: TestClient) -> None:
+    assert "Showing 1 of 5 KPIs" in browser.get("/kpi/catalog?src=missing").text
+    assert "Showing 0 of 5 KPIs" in browser.get("/kpi/catalog?pillar=Grow").text
+    assert "Showing 1 of 5 KPIs" in browser.get("/kpi/catalog?q=uptime").text
+    assert "Showing 1 of 5 KPIs" in browser.get("/kpi/catalog?tier=Management").text
 
 
 def test_the_logo_is_served(browser: TestClient) -> None:
@@ -300,28 +392,45 @@ def test_the_logo_is_served(browser: TestClient) -> None:
     assert response.headers["content-type"].startswith("image/svg+xml")
 
 
-def test_the_catalog_lists_live_and_unconnected_kpis(browser: TestClient) -> None:
+def test_the_catalog_lists_live_and_unconnected_kpis_with_their_tier(browser: TestClient) -> None:
     page = browser.get("/kpi/catalog")
-    assert "2 KPIs in the framework; 1 are calculated" in page.text
     assert "Source not connected" in page.text
     assert "Telephony uptime monitoring" in page.text
     assert 'href="/kpi/c/S1.service_level"' in page.text
+    assert 'href="/kpi/k/13"' in page.text  # R12 explains core KPI 13
+    assert 'aria-label="Drill-down"' not in page.text
 
 
-def test_a_component_page_has_its_definition_trend_breakdown_and_records(
+def test_a_measure_page_has_its_trail_definition_trend_breakdown_and_records(
     browser: TestClient,
 ) -> None:
     page = browser.get("/kpi/c/S1.service_level?dim=Geography&seg=South")
     assert page.status_code == 200
+    crumbs = _crumbs(page.text)
+    assert 'href="/kpi/k/3"' in crumbs
+    assert 'href="/kpi/c/S1.service_level"' in crumbs
+    assert '<span aria-current="page">Geography: South</span>' in crumbs
     assert "Calls answered within 10 seconds / calls offered." in page.text
     assert 'href="/cube/fct_cases?m=cases"' in page.text
-    assert "/kpi/c/S1.service_level?dim=Geography&amp;seg=West" in page.text
-    assert "Latest period by segment" in page.text
+    assert 'href="/kpi/c/S1.service_level?dim=Geography&amp;seg=West"' in page.text
+    assert "Latest period by geography" in page.text
     assert "Median of the previous 13 periods, tolerance 3 percentage points" in page.text
+    assert 'aria-label="Drill-down"' not in page.text
 
 
 def test_an_unknown_component_is_a_problem(browser: TestClient) -> None:
     assert browser.get("/kpi/c/X9.nothing").status_code == 404
+
+
+def test_the_scorecard_warms_the_likely_next_queries_once(
+    browser: TestClient, fake: FakeKpiCube
+) -> None:
+    browser.get("/kpi")
+    assert any(_filter(q, "dimension") == "Geography" for q in fake.queries)
+    count = len(fake.queries)
+    browser.get("/kpi")
+    # The page's own three queries run again; nothing is warmed twice.
+    assert len(fake.queries) - count == 3
 
 
 def test_without_a_role_the_monitor_asks_for_one() -> None:
@@ -383,7 +492,7 @@ def test_keep_warm_warms_each_role_once_until_cube_answers_slowly(
         if role == "analyst"
     }
     assert ("Channel", None) in warmed
-    assert ("All", "G24.net_sales") in warmed
+    assert any(_values(q, "component_id") == list(HEADLINES) for _, q in stub.calls)
     assert ("All", "S1.service_level") in warmed  # the top exception in the fake
     # The refused role was probed once and then left alone.
     assert [r for r, _ in stub.calls].count("finance") == 1

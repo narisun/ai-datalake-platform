@@ -22,6 +22,15 @@
     <div class="toggles">{% for label, url, on in measure_links %}<a class="toggle{% if on %} on{% endif %}" href="{{ url }}">{{ label }}</a>{% endfor %}</div>
   </div>
 </div>
+<dl class="view-bar" aria-label="This view">
+  <dt>Filters</dt>
+  <dd>{% for label, without in filters %}<span class="filter-chip">{{ label }}<a href="{{ without }}" aria-label="Remove filter {{ label }}" title="Remove">×</a></span>{% else %}<span class="muted">None yet. Select a value in the table to filter and drill down.</span>{% endfor %}
+  {% if filters %}<a class="clear" href="{{ crumbs[0][1] }}">Clear all</a>{% endif %}</dd>
+  {% if path %}<dt>Drill path</dt>
+  <dd><ol class="path">{% for title, on in path %}<li{% if on %} class="on"{% endif %}>{{ title }}</li>{% endfor %}</ol></dd>{% endif %}
+  {% if cube.joined %}<dt>Linked cubes</dt>
+  <dd>{% for name, title in cube.joined.items() %}<a class="tag" href="/cube/{{ name }}">{{ title }}</a>{% endfor %}</dd>{% endif %}
+</dl>
 <section class="panel">
   <div class="panel-header"><div><h2>{% if view.by %}By {{ by_title | lower }}{% else %}Total{% endif %}</h2>
   <p>{{ table | length }} row{{ "" if table | length == 1 else "s" }}.{% if drillable %} Select a value to drill down to {{ next_title | lower }}.{% endif %}</p></div></div>
@@ -42,25 +51,4 @@
   </table>
   </div>
 </section>
-{% endblock %}
-{% block drill %}
-<div class="eyebrow">Drill-down</div>
-<div class="drill-head"><h2>This view</h2></div>
-<div class="scope">{{ cube.title }}{% if view.by %} by {{ by_title | lower }}{% endif %}</div>
-<div class="section-title">Filters</div>
-{% if filters %}
-<ul class="filter-list">{% for label, without in filters %}<li><span>{{ label }}</span><a class="x" href="{{ without }}" aria-label="Remove filter {{ label }}" title="Remove">×</a></li>{% endfor %}</ul>
-<div class="actions"><a class="clear" href="{{ crumbs[0][1] }}">Clear all filters</a></div>
-{% else %}<p class="muted">None. Select a value in the table to filter and drill down.</p>{% endif %}
-{% if path %}
-<div class="section-title">Drill path</div>
-<ul class="levels">{% for title, on in path %}<li{% if on %} class="on"{% endif %}>{{ title }}</li>{% endfor %}</ul>
-{% endif %}
-<div class="section-title">Measures</div>
-<ul class="filter-list">{% for m in cube.measures.values() %}<li><span>{{ m.title }}</span><span class="muted">{{ "shown" if m in measures else "hidden" }}</span></li>{% endfor %}</ul>
-{% if cube.joined %}
-<div class="section-title">Linked cubes</div>
-<div class="tags">{% for name, title in cube.joined.items() %}<a class="tag" href="/cube/{{ name }}">{{ title }}</a>{% endfor %}</div>
-{% endif %}
-<div class="actions"><a class="button primary" href="{{ view.rows_url() }}">Show the rows behind this view</a></div>
 {% endblock %}

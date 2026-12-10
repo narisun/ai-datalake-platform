@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ pillar }}{% endblock %}
+{% block center %}
+{% include "_crumbs.html" %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">Pillar · {{ summary.views | length }} core KPIs</div>
+    <h1>{{ pillar }}</h1>
+    <p>{{ summary.blurb }}.</p>
+  </div>
+  <span class="badge {{ summary.css }}">{{ summary.status }}</span>
+</div>
+
+{% for group, views in summary.groups %}
+<div class="group-name">{{ group }}</div>
+<div class="tiles">{% for v in views %}{% include "_tile.html" %}{% endfor %}</div>
+{% endfor %}
+
+<section class="panel" aria-labelledby="heat-title" style="margin-top:22px">
+  <div class="panel-header">
+    <div><h2 id="heat-title">{{ pillar }} KPIs by {{ dimension | lower }}</h2>
+    <p>A cell takes the most severe status of the KPI's measures in that segment and shows its headline value. Select a cell to drill into the KPI for that segment.</p></div>
+    <label class="dim-picker">View by
+      <select onchange="navigateTo(this.value, this)" aria-label="Dimension">
+        {% for d in dimensions %}<option value="{{ pillar_link(pillar, d) }}"{% if d == dimension %} selected{% endif %}>{{ d }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <div class="panel-body">
+    <div class="legend"><span><i class="dot ok"></i>On track</span><span><i class="dot watch"></i>Watch</span><span><i class="dot alert"></i>Alert</span><span><i class="dot none"></i>No data or suppressed</span></div>
+    {% if lines %}
+    <div class="matrix-wrap">
+    <table class="matrix">
+      <thead><tr><th>Core KPI</th>{% for s in segments %}<th>{{ s }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for k, line in lines %}
+        <tr><th scope="row"><a href="{{ core_link(k.key, dimension) }}">{{ k.number }} · {{ k.name }}</a></th>
+        {% for c_ in line %}<td>{% if c_ %}<a class="heat-cell {{ c_.css }}" href="{{ c_.url }}"><span class="v">{{ c_.value or "—" }}</span><small>{{ c_.status }}{% if c_.exceptions %} · {{ c_.exceptions }} exc.{% endif %}</small></a>{% else %}<span class="heat-cell empty"><small>Not reported</small></span>{% endif %}</td>{% endfor %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}<p class="empty-note">No core KPI in this pillar reports by {{ dimension | lower }} yet.</p>{% endif %}
+    <p class="matrix-note">Each KPI is judged in its own latest complete week, month or quarter. Small samples are suppressed rather than judged.</p>
+  </div>
+</section>
+
+<section class="panel" aria-labelledby="beneath-title">
+  <div class="panel-header"><div><h2 id="beneath-title">Beneath the scorecard</h2>
+  <p>{{ pillar }} measures watched by their owners (management) or kept as drill-downs (diagnostic). Most severe first.</p></div></div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>ID</th><th>Measure</th><th>Tier</th><th>Explains</th><th>Owner</th><th class="num">Latest</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for r in beneath %}{% set k = core_of(r.component_id) %}
+      <tr>
+        <td class="id">{{ r.kpi_id }}</td>
+        {% if r.source_status == "Live" %}
+        <td><a class="kpi-link" href="{{ link(r.component_id) }}">{{ r.component_name }}</a><span class="subtext">{{ r.kpi_name }}</span></td>
+        {% else %}
+        <td><strong>{{ r.kpi_name }}</strong><span class="subtext">Waiting for {{ r.missing_source or "a source" }}</span></td>
+        {% endif %}
+        <td>{{ tier(r.kpi_id) }}</td>
+        <td>{% if k %}<a href="{{ core_link(k.key) }}">{{ k.number }} · {{ k.name }}</a>{% endif %}</td>
+        <td>{{ r.owner }}</td>
+        <td class="num">{{ fmt(r.latest_value, r.unit) }}</td>
+        <td><span class="badge {{ css(r.latest_status or '') }}">{{ r.latest_status or ("No data" if r.source_status == "Live" else "Not connected") }}</span></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="empty-note">Every {{ pillar }} measure is on the scorecard.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}

@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}KPI catalog{% endblock %}
-{% block crumbs %}<strong>KPI catalog</strong>{% endblock %}
 {% block center %}
+{% include "_crumbs.html" %}
 <div class="page-heading">
   <div>
     <div class="eyebrow">Framework</div>
     <h1>KPI catalog</h1>
-    <p>{{ kpis }} KPIs in the framework; {{ live }} are calculated from Salesforce. The rest show the source system they are waiting for.</p>
+    <p>{{ kpis }} KPIs in the framework; {{ live }} are calculated from Salesforce. The rest show the source system they are waiting for. {{ tiers["Core"] }} feed the 24 core KPIs on the <a href="/kpi">scorecard</a>; {{ tiers["Management"] }} are management measures and {{ tiers["Diagnostic"] }} diagnostic.</p>
   </div>
 </div>
 <form class="filters" method="get" action="/kpi/catalog">
@@ -18,18 +18,25 @@
   <button class="button primary" type="submit">Search</button>
   <div class="field">Pillar
     <div class="segmented">
-      <a href="?{{ {'q': q, 'src': src} | urlencode }}" class="{{ 'on' if not pillar }}">All</a>
-      {% for p in pillars %}<a href="?{{ {'q': q, 'src': src, 'pillar': p} | urlencode }}" class="{{ 'on' if p == pillar }}">{{ p }}</a>{% endfor %}
+      <a href="?{{ {'q': q, 'src': src, 'tier': tier_filter} | urlencode }}" class="{{ 'on' if not pillar }}">All</a>
+      {% for p in pillars %}<a href="?{{ {'q': q, 'src': src, 'tier': tier_filter, 'pillar': p} | urlencode }}" class="{{ 'on' if p == pillar }}">{{ p }}</a>{% endfor %}
     </div>
   </div>
   <div class="field">Source
     <div class="segmented">
-      <a href="?{{ {'q': q, 'pillar': pillar} | urlencode }}" class="{{ 'on' if not src }}">All</a>
-      <a href="?{{ {'q': q, 'pillar': pillar, 'src': 'live'} | urlencode }}" class="{{ 'on' if src == 'live' }}">Calculated</a>
-      <a href="?{{ {'q': q, 'pillar': pillar, 'src': 'missing'} | urlencode }}" class="{{ 'on' if src == 'missing' }}">Not connected</a>
+      <a href="?{{ {'q': q, 'pillar': pillar, 'tier': tier_filter} | urlencode }}" class="{{ 'on' if not src }}">All</a>
+      <a href="?{{ {'q': q, 'pillar': pillar, 'tier': tier_filter, 'src': 'live'} | urlencode }}" class="{{ 'on' if src == 'live' }}">Calculated</a>
+      <a href="?{{ {'q': q, 'pillar': pillar, 'tier': tier_filter, 'src': 'missing'} | urlencode }}" class="{{ 'on' if src == 'missing' }}">Not connected</a>
     </div>
   </div>
-  {% if q or pillar or src %}<a class="clear" href="/kpi/catalog">Clear</a>{% endif %}
+  <div class="field">Tier
+    <div class="segmented">
+      <a href="?{{ {'q': q, 'pillar': pillar, 'src': src} | urlencode }}" class="{{ 'on' if not tier_filter }}">All</a>
+      {% for t in ("Core", "Management", "Diagnostic") %}<a href="?{{ {'q': q, 'pillar': pillar, 'src': src, 'tier': t} | urlencode }}" class="{{ 'on' if t == tier_filter }}">{{ t }}</a>{% endfor %}
+    </div>
+  </div>
+  {% if tier_filter %}<input type="hidden" name="tier" value="{{ tier_filter }}">{% endif %}
+  {% if q or pillar or src or tier_filter %}<a class="clear" href="/kpi/catalog">Clear</a>{% endif %}
 </form>
 <div class="context-bar"><span>Showing {{ shown }} of {{ kpis }} KPIs</span></div>
 {% for p, rows in by_pillar if rows %}
@@ -37,11 +44,13 @@
   <div class="panel-header"><div><h2>{{ p }}</h2></div></div>
   <div class="table-wrap">
   <table class="data">
-    <thead><tr><th>ID</th><th>KPI and component</th><th>Period</th><th>Owner</th><th class="num">Latest</th><th>Status</th></tr></thead>
+    <thead><tr><th>ID</th><th>Tier</th><th>KPI and component</th><th>Period</th><th>Owner</th><th class="num">Latest</th><th>Status</th></tr></thead>
     <tbody>
     {% for r in rows %}
       <tr>
         <td class="id">{{ r.kpi_id }}</td>
+        {% set k = core_of(r.component_id) %}
+        <td>{{ tier(r.kpi_id) }}{% if k %}<span class="subtext"><a href="{{ core_link(k.key) }}">{{ k.number }} · {{ k.name }}</a></span>{% endif %}</td>
         {% if r.source_status == "Live" %}
         <td><a class="kpi-link" href="{{ link(r.component_id) }}">{{ r.component_name }}</a><span class="subtext">{{ r.kpi_name }}</span></td>
         <td>{{ grains.get(r.grain, r.grain) }}</td><td>{{ r.owner }}</td>
@@ -61,19 +70,4 @@
 {% else %}
 <div class="panel"><div class="empty-note">No KPI matches this search.</div></div>
 {% endfor %}
-{% endblock %}
-{% block drill %}
-<div class="eyebrow">Coverage</div>
-<div class="drill-head"><h2>What is calculated</h2></div>
-<div class="scope">KPIs with at least one component calculated from Salesforce, by pillar.</div>
-{% for p, total, n in coverage %}
-<div style="margin:12px 0">
-  <div style="display:flex;justify-content:space-between;font-size:13px"><a href="?{{ {'pillar': p} | urlencode }}"><strong>{{ p }}</strong></a><span>{{ n }} of {{ total }}</span></div>
-  <div style="height:6px;background:#ecf0f4;border-radius:6px;overflow:hidden;margin-top:5px"><div style="height:100%;width:{{ (100 * n / total) | round(1) if total else 0 }}%;background:var(--navy)"></div></div>
-</div>
-{% endfor %}
-{% if missing %}
-<div class="section-title">Sources still to connect</div>
-<ul class="drill-list">{% for m in missing %}<li style="padding:8px 2px;font-size:12px">{{ m }}</li>{% endfor %}</ul>
-{% endif %}
 {% endblock %}

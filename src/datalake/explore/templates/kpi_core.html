@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}{{ kpi.number }} {{ kpi.name }}{% endblock %}
+{% block center %}
+{% include "_crumbs.html" %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">{{ kpi.pillar }} · {{ kpi.group }} · core KPI {{ kpi.number }}</div>
+    <h1>{{ kpi.name }} <span class="badge {{ view.css }}" style="vertical-align:middle">{{ view.status }}</span></h1>
+    <p>{{ kpi.why }}</p>
+  </div>
+  {% if explore %}<a class="button primary" href="{{ explore }}">Explore the records ↗</a>{% endif %}
+</div>
+<div class="context-bar"><span>{% if segment != "All" %}{{ dimension }}: <strong>{{ segment }}</strong> · <a href="{{ core_link(kpi.key, dimension) }}">show all members</a>{% else %}All members{% endif %}</span></div>
+
+<section class="panel" aria-labelledby="measures-title">
+  <div class="panel-header"><div><h2 id="measures-title">Measures{% if segment != "All" %}: {{ segment }}{% endif %}</h2>
+  <p>The latest complete period of each measure. Select one for its definition, trend and records.</p></div></div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Status</th><th>Measure</th><th>Period</th><th class="num">Value</th><th class="num">Baseline</th><th class="num">Band</th><th class="num">Sample</th><th>Signal</th></tr></thead>
+    <tbody>
+    {% for m in view.measures %}{% set r = m.result %}
+      <tr>
+        <td><span class="badge {{ css(m.status) }}">{{ (r.notification if r else none) or m.status }}</span></td>
+        {% if m.live %}
+        <td><a class="kpi-link" href="{{ link(m.component_id, dimension if segment != 'All' else 'All', segment) }}">{{ m.name }}</a><span class="subtext">{{ m.info.kpi_id }} · {{ m.info.kpi_name }}{% if loop.first %} · headline{% endif %}</span></td>
+        {% else %}
+        <td><strong>{{ m.name }}</strong><span class="subtext">{% if m.info %}{{ m.info.kpi_id }} · waiting for {{ m.info.missing_source or "a source" }}{% else %}{{ m.component_id }}{% endif %}</span></td>
+        {% endif %}
+        {% if r %}
+        <td>{{ period(r.period_start, r.grain) }}</td>
+        <td class="num">{{ fmt(r.value, r.unit) }}</td>
+        <td class="num">{{ fmt(r.baseline, r.unit) }}</td>
+        <td class="num">{% if r.lower_limit is not none %}{{ fmt(r.lower_limit, r.unit) }}{% endif %}{% if r.lower_limit is not none and r.upper_limit is not none %} – {% endif %}{% if r.upper_limit is not none %}{{ fmt(r.upper_limit, r.unit) }}{% endif %}</td>
+        <td class="num">{{ fmt(r.sample_size, "count") }}</td>
+        <td class="muted">{{ r.signal or "" }}</td>
+        {% else %}<td colspan="6" class="muted">{{ "No result in this scope" if m.live else "Not calculated yet" }}</td>{% endif %}
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="empty-note">No measure is calculated for this KPI yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if kpi.planned %}<div class="panel-body"><div class="section-title">Planned measures</div><ul class="planned">{% for p in kpi.planned %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
+</section>
+
+{% if view.headline and view.headline.live %}
+<section class="panel" aria-labelledby="trend-title">
+  <div class="panel-header"><div><h2 id="trend-title">Trend: {{ view.headline.name }}{% if segment != "All" %}, {{ segment }}{% endif %}</h2>
+  <p>{% if current %}Latest {{ period(current.period_start, current.grain) }}: {{ fmt(current.value, current.unit) }} against a baseline of {{ fmt(current.baseline, current.unit) or "—" }}. {% endif %}Each point is coloured by its status.</p></div></div>
+  <div class="panel-body">
+  {% if chart %}{{ chart | safe }}
+  <div class="trend-legend"><span>— value</span><span>- - baseline</span><span>··· tolerance limits</span></div>
+  {% else %}<p class="muted">Not enough periods to draw a trend.</p>{% endif %}
+  </div>
+</section>
+{% endif %}
+
+<section class="panel" aria-labelledby="breakdown-title">
+  <div class="panel-header">
+    <div><h2 id="breakdown-title">By {{ dimension | lower }}</h2>
+    <p>The latest period of each measure in every segment. Select a segment to drill into it.</p></div>
+    <label class="dim-picker">View by
+      <select onchange="navigateTo(this.value, this)" aria-label="Dimension">
+        {% for d in dimensions %}<option value="{{ core_link(kpi.key, d) }}"{% if d == dimension %} selected{% endif %}>{{ d }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>{{ dimension }}</th><th>Status</th>{% for m in table.measures %}<th class="num">{{ m.name }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for seg, status, cells in table.lines %}
+      <tr{% if seg == segment %} class="selected"{% endif %}>
+        <td><a class="kpi-link" href="{{ core_link(kpi.key, dimension, seg) }}">{{ seg }}</a></td>
+        <td><span class="badge {{ css(status) }}">{{ status }}</span></td>
+        {% for c_ in cells %}<td class="num">{% if c_ %}<span title="{{ c_.status }}; baseline {{ fmt(c_.baseline, c_.unit) }}">{{ fmt(c_.value, c_.unit) }}</span> <i class="dot {{ css(c_.status) }}"></i>{% endif %}</td>{% endfor %}
+      </tr>
+    {% else %}
+      <tr><td colspan="{{ 2 + table.measures | length }}" class="empty-note">No measure of this KPI reports by {{ dimension | lower }}.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+{% if related %}
+<section class="panel" aria-labelledby="related-title">
+  <div class="panel-header"><div><h2 id="related-title">What explains it</h2>
+  <p>Management and diagnostic measures behind this KPI, overall. Start here when the KPI moves.</p></div></div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Status</th><th>Measure</th><th>Tier</th><th>Period</th><th class="num">Value</th><th class="num">Baseline</th><th>Signal</th></tr></thead>
+    <tbody>
+    {% for m in related %}{% set r = m.result %}
+      <tr>
+        <td><span class="badge {{ css(m.status) }}">{{ (r.notification if r else none) or m.status }}</span></td>
+        <td>{% if m.live %}<a class="kpi-link" href="{{ link(m.component_id) }}">{{ m.name }}</a>{% else %}<strong>{{ m.name }}</strong>{% endif %}<span class="subtext">{% if m.info %}{{ m.info.kpi_id }} · {{ m.info.kpi_name }}{% endif %}</span></td>
+        <td>{{ tier(m.info.kpi_id) if m.info else "" }}</td>
+        {% if r %}<td>{{ period(r.period_start, r.grain) }}</td><td class="num">{{ fmt(r.value, r.unit) }}</td><td class="num">{{ fmt(r.baseline, r.unit) }}</td><td class="muted">{{ r.signal or "" }}</td>
+        {% else %}<td colspan="4" class="muted">No result yet</td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

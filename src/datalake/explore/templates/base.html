@@ -239,6 +239,56 @@ html.navigating body { cursor:progress; }
   .nav-progress::before { animation:none; width:100%; }
   .nav-note::before, .pending::after { animation:none; border-right-color:currentColor; opacity:.5; }
 }
+
+/* The current view of a cube: its filters and drill path, above the table */
+.view-bar { display:grid; grid-template-columns:max-content 1fr; gap:8px 14px; align-items:center; background:#fff; border:1px solid var(--line);
+  border-radius:var(--radius); padding:12px 18px; margin-bottom:20px; font-size:12px; }
+.view-bar > dt { color:var(--muted); font-weight:600; font-size:11px; }
+.view-bar > dd { margin:0; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.filter-chip { display:inline-flex; align-items:center; gap:6px; background:#edf2f7; border:1px solid #d8e1ea; border-radius:5px; padding:3px 4px 3px 9px; font-weight:600; color:var(--navy); }
+.filter-chip a { color:var(--muted); font-size:15px; line-height:1; padding:0 4px; border-radius:3px; }
+.filter-chip a:hover { color:var(--alert); background:#fdebef; text-decoration:none; }
+.path { display:flex; flex-wrap:wrap; gap:4px; list-style:none; margin:0; padding:0; }
+.path li { color:var(--muted); }
+.path li + li::before { content:"›"; padding:0 6px; color:#9aa7b5; }
+.path li.on { color:var(--navy); font-weight:700; }
+.attributes { columns:2 320px; column-gap:32px; }
+.attributes dl.facts { margin:0; }
+.how { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; list-style:none; margin:0 0 20px; padding:0; counter-reset:step; }
+.how li { background:#fff; border:1px solid var(--line); border-radius:var(--radius); padding:12px 14px 12px 42px; position:relative; font-size:12px; color:#4f647b; }
+.how li::before { counter-increment:step; content:counter(step); position:absolute; left:14px; top:12px; width:18px; height:18px; border-radius:50%;
+  background:var(--navy); color:#fff; font-size:11px; font-weight:700; display:flex; align-items:center; justify-content:center; }
+
+/* KPI drill-down pages: one column, a breadcrumb trail, core KPI tiles */
+.crumbs { display:flex; flex-wrap:wrap; align-items:center; gap:4px; font-size:12px; margin:0 0 14px; padding:0; list-style:none; }
+.crumbs li { display:flex; align-items:center; gap:4px; }
+.crumbs li + li::before { content:"›"; color:#9aa7b5; padding:0 4px; }
+.crumbs a { color:var(--navy); font-weight:600; }
+.crumbs [aria-current] { color:var(--ink); font-weight:600; }
+.crumbs li.back { margin-left:auto; } .crumbs li.back::before { content:none; }
+.pillar-block { background:#fff; border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px; margin-bottom:18px; }
+.pillar-block > header { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-bottom:6px; }
+.pillar-block > header h2 { font-size:18px; margin:0; }
+.pillar-block > header h2 a { color:var(--ink); }
+.pillar-block > header p { color:var(--muted); font-size:12px; margin:0; }
+.pillar-block > header .badge { margin-left:auto; }
+.group-name { font-size:10px; font-weight:700; letter-spacing:1.4px; color:var(--muted); text-transform:uppercase; margin:12px 0 8px; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:10px; }
+.tile { display:flex; flex-direction:column; gap:4px; border:1px solid var(--line); border-left:4px solid #9aabbc; border-radius:6px; padding:11px 13px 10px;
+  color:var(--ink); background:#fff; transition:border-color .15s, transform .15s; }
+.tile:hover { text-decoration:none; transform:translateY(-1px); border-color:#8d9fb4; }
+.tile.ok { border-left-color:#64a282; } .tile.watch { border-left-color:#d9ac46; } .tile.alert { border-left-color:#d67e8c; }
+.tile.ok, .tile.watch, .tile.alert, .tile.none { background:#fff; color:var(--ink); }
+.tile .top { display:flex; justify-content:space-between; gap:8px; align-items:flex-start; }
+.tile .name { font-size:13px; font-weight:650; color:var(--navy); }
+.tile .num-id { color:var(--muted); font-weight:600; margin-right:4px; }
+.tile .value { font-size:22px; font-weight:650; letter-spacing:-.5px; }
+.tile .label { font-size:11px; color:var(--muted); }
+.tile .bottom { display:flex; justify-content:space-between; align-items:flex-end; gap:8px; font-size:11px; color:var(--muted); margin-top:auto; }
+.counts { display:flex; gap:8px; flex-wrap:wrap; }
+.dim-picker { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); font-weight:600; }
+.planned { margin:6px 0 0; padding-left:18px; font-size:12px; color:#4f647b; }
+.heat-cell .v { font-size:14px; font-weight:650; }
 </style>
 </head>
 <body>
@@ -250,9 +300,9 @@ html.navigating body { cursor:progress; }
   </a>
   <div class="nav-label">PERFORMANCE</div>
   <nav aria-label="KPI navigation">
-    <a href="/kpi"{% if nav == "overview" and not pillar %} aria-current="page"{% endif %}><span class="nav-icon">▦</span> Organization overview</a>
+    <a href="/kpi"{% if nav == "scorecard" %} aria-current="page"{% endif %}><span class="nav-icon">▦</span> Scorecard</a>
     {% for p in ("Grow", "Retain", "Serve", "Donations") %}
-    <a href="{{ monitor_url(dimension if dimension is defined and nav == 'overview' else 'Geography', p) }}"{% if (nav == "overview" and pillar == p) or nav == p %} aria-current="page"{% endif %}><span class="nav-icon">{{ {"Grow": "↗", "Retain": "↻", "Serve": "✚", "Donations": "♡"}[p] }}</span> {{ p }}</a>
+    <a href="{{ pillar_url(p) }}"{% if nav == p %} aria-current="page"{% endif %}><span class="nav-icon">{{ {"Grow": "↗", "Retain": "↻", "Serve": "✚", "Donations": "♡"}[p] }}</span> {{ p }}</a>
     {% endfor %}
     <a href="/kpi/catalog"{% if nav == "catalog" %} aria-current="page"{% endif %}><span class="nav-icon">☷</span> KPI catalog{% if kpi_total %} <span class="nav-count">{{ kpi_total }}</span>{% endif %}</a>
   </nav>
@@ -269,13 +319,12 @@ html.navigating body { cursor:progress; }
 </aside>
 <div class="workspace">
   <header class="topbar">
-    <span>MedicAlert Foundation <span class="separator">/</span> {% block crumbs %}<strong>Organization performance</strong>{% endblock %}</span>
+    <span>MedicAlert Foundation <span class="separator">/</span> {% block crumbs %}{% if crumbs %}{% for label, url in crumbs %}{% if not loop.first %}<span class="separator">/</span>{% endif %}{% if loop.last %}<strong>{{ label }}</strong>{% else %}<a href="{{ url }}">{{ label }}</a>{% endif %}{% endfor %}{% else %}<strong>Organization performance</strong>{% endif %}{% endblock %}</span>
     <span class="nav-note" role="status" aria-live="polite"></span>
     {% if role %}<span class="role-chip">{{ role }}</span>{% endif %}
   </header>
-  <div class="layout{% block layout_class %}{% endblock %}">
+  <div class="layout single">
     <main id="main" class="center" tabindex="-1">{% block center %}{% endblock %}</main>
-    {% block drill_panel %}<aside class="drill" aria-label="Drill-down">{% block drill %}{% endblock %}</aside>{% endblock %}
   </div>
 </div>
 <script>

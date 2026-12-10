@@ -50,7 +50,7 @@ ROLE_COOKIE = "datalake_role"
 _TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 _STATIC = Path(__file__).parent / "static"
 # The page shell links to the KPI monitor from every page.
-cast(dict[str, Any], _TEMPLATES.env.globals)["monitor_url"] = kpi.monitor_url
+cast(dict[str, Any], _TEMPLATES.env.globals)["pillar_url"] = kpi.pillar_url
 
 
 def create_app(client: CubeClient, roles: Sequence[str], keep_warm: bool = True) -> FastAPI:
